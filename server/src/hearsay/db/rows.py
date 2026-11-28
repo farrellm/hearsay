@@ -57,6 +57,7 @@ class FeedUpdate(TypedDict, total=False):
     first_polled_at: str | None
     policy: Policy
     diarize: bool
+    default_speed: float | None
     podcast_guid: str | None
     error: str | None
 
@@ -157,3 +158,47 @@ class ImageRow(TypedDict):
     sha256: str | None
     fetched_at: str
     error: str | None
+
+
+class PlaybackRow(TypedDict):
+    position_s: float
+    speed: float | None  # None: the show's default speed
+    finished: bool
+    updated_at: str
+
+
+class EpisodeDetail(TypedDict):
+    """An episode as the episode screen and the player show it."""
+
+    id: int
+    feed_id: int
+    feed_title: str | None
+    title: str | None
+    description: str | None  # HTML, sanitized by feedparser
+    link: str | None
+    published_at: str | None
+    duration_s: float | None
+    artwork: str | None
+    state: str
+    error: str | None
+    task: TaskStatus | None  # the download task's status, if it has been queued
+    downloaded: bool  # the audio is stored here, not streamed from the show's host
+    chapters_url: str | None
+    chapters: str | None  # JSON [{start, title}]; None: not fetched yet
+    default_speed: float | None  # the show's
+    playback: PlaybackRow | None
+    in_queue: bool
+
+
+class QueueItem(TypedDict):
+    """An episode in Up Next."""
+
+    id: int
+    feed_id: int
+    feed_title: str | None
+    title: str | None
+    published_at: str | None
+    duration_s: float | None
+    artwork: str | None
+    position_s: float  # where playback is
+    finished: bool

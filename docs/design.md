@@ -1,10 +1,10 @@
 # Hearsay — Design Document
 
-Status: draft, 2026-11-01. Phase 0 (spikes) is done; see [spikes.md](spikes.md). M1.1
-(skeleton) is built and deployed as `hearsay.service`. M1.2 (feeds) is deployed; its check
-(your OPML polling for a day without unexplained errors) is running. M1.3 (downloads) is
-built, and its check passed on a scratch server (killed mid-download with `kill -9`, it resumed
-with `Range` on restart and stored the same sha256 as a clean download).
+Status: draft, 2026-11-28. Phase 0 (spikes) is done; see [spikes.md](spikes.md). M1.1
+(skeleton), M1.2 (feeds) and M1.3 (downloads) are deployed as `hearsay.service`, and their
+checks passed (a month of polling with no unexplained errors; resume after `kill -9` with the
+same sha256). M1.4 (player) is built and deployed; its check (a week of use as your podcast
+app, plus the M0.4 background-playback checks on the real app) is running.
 
 ## 1. Overview
 

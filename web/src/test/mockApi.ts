@@ -8,6 +8,7 @@ export function mockApi(overrides: Record<string, Handler> = {}) {
   const routes: Record<string, Handler> = {
     'GET /api/health': () => ({ status: 'ok', version: '0.1.0', schema: 2 }),
     'GET /api/feeds': () => [],
+    'GET /api/queue': () => [],
     ...overrides,
   }
   const fetchMock = vi.fn<typeof fetch>((input, init) => {

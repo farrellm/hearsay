@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Unpack, cast
 
 from hearsay.db.rows import (
+    EpisodeDetail,
     EpisodeFields,
     EpisodeRow,
     EpisodeSummary,
@@ -21,7 +22,9 @@ from hearsay.db.rows import (
     FeedSummary,
     FeedUpdate,
     ImageRow,
+    PlaybackRow,
     Policy,
+    QueueItem,
     TaskRow,
 )
 from hearsay.db.schema import migrate, schema_version
@@ -135,7 +138,8 @@ class Database:
         """
         values = {**ep, "persons": json.dumps(ep["persons"]) if ep["persons"] else None}
         row = self.conn.execute(
-            "SELECT id, enclosure_url, audio_sha256 FROM episodes WHERE feed_id = ? AND guid = ?",
+            "SELECT id, enclosure_url, audio_sha256, chapters_url FROM episodes"
+            " WHERE feed_id = ? AND guid = ?",
             [feed_id, ep["guid"]],
         ).fetchone()
         if row is None:
@@ -150,6 +154,8 @@ class Database:
         id_: int = row[0]
         moved = row["audio_sha256"] is not None and row["enclosure_url"] != ep["enclosure_url"]
         del values["guid"]
+        if row["chapters_url"] != ep["chapters_url"]:
+            values["chapters"] = None  # fetched again from the new link when next opened
         duration = values.pop("duration_s")
         self._update("episodes", id_, values)
         self.conn.execute(
@@ -218,6 +224,97 @@ class Database:
             [feed_id, n],
         )
         return [r[0] for r in rows]
+
+    def episode_detail(self, id_: int) -> EpisodeDetail | None:
+        row = self.conn.execute(
+            """
+            SELECT e.id, e.feed_id, f.title AS feed_title, e.title, e.description, e.link,
+                e.published_at, e.duration_s, coalesce(ei.sha256, fi.sha256) AS artwork,
+                e.state, e.error,
+                (SELECT t.status FROM tasks t WHERE t.episode_id = e.id AND t.stage = 'download'
+                    ORDER BY t.id DESC LIMIT 1) AS task,
+                e.audio_path IS NOT NULL AS downloaded, e.chapters_url, e.chapters,
+                f.default_speed,
+                EXISTS (SELECT 1 FROM queue q WHERE q.episode_id = e.id) AS in_queue
+            FROM episodes e
+            JOIN feeds f ON f.id = e.feed_id
+            LEFT JOIN images ei ON ei.url = e.image
+            LEFT JOIN images fi ON fi.url = f.image
+            WHERE e.id = ?
+            """,
+            [id_],
+        ).fetchone()
+        if row is None:
+            return None
+        detail = cast("EpisodeDetail", {**dict(row), "playback": self.playback(id_)})
+        detail["downloaded"] = bool(detail["downloaded"])
+        detail["in_queue"] = bool(detail["in_queue"])
+        return detail
+
+    def set_chapters(self, id_: int, chapters: list[Any]) -> None:
+        self.conn.execute(
+            "UPDATE episodes SET chapters = ? WHERE id = ?", [json.dumps(chapters), id_]
+        )
+
+    # -- playback and Up Next --------------------------------------------------------------
+
+    def playback(self, episode_id: int) -> PlaybackRow | None:
+        row = self.conn.execute(
+            "SELECT position_s, speed, finished, updated_at FROM playback WHERE episode_id = ?",
+            [episode_id],
+        ).fetchone()
+        if row is None:
+            return None
+        playback = cast("PlaybackRow", dict(row))
+        playback["finished"] = bool(playback["finished"])
+        return playback
+
+    def save_playback(
+        self,
+        episode_id: int,
+        position_s: float,
+        speed: float | None = None,
+        finished: bool | None = None,
+    ) -> None:
+        """Record where playback is. A speed or finished flag left out keeps its value."""
+        self.conn.execute(
+            "INSERT INTO playback (episode_id, position_s, speed, finished, updated_at)"
+            " VALUES (?, ?, ?, coalesce(?, 0), ?)"
+            " ON CONFLICT (episode_id) DO UPDATE SET position_s = excluded.position_s,"
+            " speed = coalesce(?, speed), finished = coalesce(?, finished),"
+            " updated_at = excluded.updated_at",
+            [episode_id, position_s, speed, finished, now(), speed, finished],
+        )
+
+    def queue(self) -> list[QueueItem]:
+        rows = self.conn.execute(
+            """
+            SELECT e.id, e.feed_id, f.title AS feed_title, e.title, e.published_at, e.duration_s,
+                coalesce(ei.sha256, fi.sha256) AS artwork,
+                coalesce(p.position_s, 0) AS position_s, coalesce(p.finished, 0) AS finished
+            FROM queue q
+            JOIN episodes e ON e.id = q.episode_id
+            JOIN feeds f ON f.id = e.feed_id
+            LEFT JOIN images ei ON ei.url = e.image
+            LEFT JOIN images fi ON fi.url = f.image
+            LEFT JOIN playback p ON p.episode_id = e.id
+            ORDER BY q.position
+            """
+        )
+        items = _rows(rows, QueueItem)
+        for item in items:
+            item["finished"] = bool(item["finished"])
+        return items
+
+    def set_queue(self, episode_ids: list[int]) -> None:
+        """Up Next becomes these episodes, in this order. Unknown ids are left out."""
+        with self.transaction():
+            self.conn.execute("DELETE FROM queue")
+            self.conn.executemany(
+                "INSERT INTO queue (episode_id, position)"
+                " SELECT ?, ? WHERE EXISTS (SELECT 1 FROM episodes WHERE id = ?)",
+                [(id_, pos, id_) for pos, id_ in enumerate(dict.fromkeys(episode_ids))],
+            )
 
     # -- tasks -----------------------------------------------------------------------------
 

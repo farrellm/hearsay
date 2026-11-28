@@ -11,7 +11,15 @@ import { useToast } from '@/components/toast'
 import { formatDate, formatDuration } from '@/lib/format'
 
 /** A show's page: its episodes, newest first (docs/ui.md §4.2). */
-export function ShowScreen({ id, onGone }: { id: number; onGone: () => void }) {
+export function ShowScreen({
+  id,
+  onGone,
+  onOpenEpisode,
+}: {
+  id: number
+  onGone: () => void
+  onOpenEpisode: (id: number) => void
+}) {
   const detail = useQuery(queries.feed(id))
   const client = useQueryClient()
   const [settings, setSettings] = useState(false)
@@ -61,7 +69,13 @@ export function ShowScreen({ id, onGone }: { id: number; onGone: () => void }) {
       ) : (
         <ul className="rows">
           {episodes.map((e) => (
-            <EpisodeRow key={e.id} episode={e} feedId={id} manual={feed.policy === 'manual'} />
+            <EpisodeRow
+              key={e.id}
+              episode={e}
+              feedId={id}
+              manual={feed.policy === 'manual'}
+              onOpen={() => onOpenEpisode(e.id)}
+            />
           ))}
         </ul>
       )}
@@ -76,10 +90,12 @@ function EpisodeRow({
   episode,
   feedId,
   manual,
+  onOpen,
 }: {
   episode: EpisodeSummary
   feedId: number
   manual: boolean
+  onOpen: () => void
 }) {
   const client = useQueryClient()
   const transcribe = useMutation({
@@ -94,11 +110,11 @@ function EpisodeRow({
 
   return (
     <li className={episode.finished ? 'row episode-row played' : 'row episode-row'}>
-      <span className="row-text">
+      <button type="button" className="row-text episode-open" onClick={onOpen}>
         <span className="row-title episode-title">{episode.title ?? 'Untitled episode'}</span>
         <span className="row-note">{meta.join(', ')}</span>
         {failed && episode.error && <span className="row-note alert wrap">{episode.error}</span>}
-      </span>
+      </button>
       {failed ? (
         <button
           type="button"

@@ -1,4 +1,10 @@
-import type { EpisodeSummary, FeedDetail, FeedSummary } from '@/api/client'
+import type {
+  EpisodeDetail,
+  EpisodeSummary,
+  FeedDetail,
+  FeedSummary,
+  QueueItem,
+} from '@/api/client'
 
 export const GRIDLOCK: FeedSummary = {
   id: 1,
@@ -51,5 +57,43 @@ export function gridlockDetail(changes: Partial<FeedDetail['feed']> = {}): FeedD
       episode(2, { state: 'downloaded', finished: true }),
       episode(1),
     ],
+  }
+}
+
+export function episodeDetail(id: number, changes: Partial<EpisodeDetail> = {}): EpisodeDetail {
+  return {
+    id,
+    feed_id: 1,
+    feed_title: 'Gridlock',
+    title: `Episode ${id}`,
+    description: '<p>Dana and Marcus on <b>storage</b>.</p><p>Links below.</p>',
+    link: null,
+    published_at: '2026-10-28T14:00:00+00:00',
+    duration_s: 4320,
+    artwork: null,
+    state: 'downloaded',
+    error: null,
+    task: 'done',
+    downloaded: true,
+    chapters: [],
+    default_speed: null,
+    playback: null,
+    in_queue: false,
+    ...changes,
+  }
+}
+
+export function queueItem(id: number, changes: Partial<QueueItem> = {}): QueueItem {
+  return {
+    id,
+    feed_id: 1,
+    feed_title: 'Gridlock',
+    title: `Episode ${id}`,
+    published_at: '2026-10-28T14:00:00+00:00',
+    duration_s: 4320,
+    artwork: null,
+    position_s: 0,
+    finished: false,
+    ...changes,
   }
 }

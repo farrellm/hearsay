@@ -19,7 +19,7 @@ describe('App shell', () => {
     renderApp()
     await userEvent.click(screen.getByRole('button', { name: 'Up Next' }))
     expect(screen.getByRole('heading', { level: 1, name: 'Up Next' })).toBeInTheDocument()
-    expect(screen.getByText('Swipe left on any episode to add it here.')).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Up Next is empty' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Library' })).not.toHaveAttribute('aria-current')
   })
 

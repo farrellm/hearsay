@@ -96,6 +96,61 @@ export interface FeedDetail {
   episodes: EpisodeSummary[]
 }
 
+export interface Chapter {
+  start: number
+  title: string
+}
+
+interface Playback {
+  position_s: number
+  /** null: the show's default speed. */
+  speed: number | null
+  finished: boolean
+  updated_at: string
+}
+
+/** An episode as the episode screen and the player show it. */
+export interface EpisodeDetail {
+  id: number
+  feed_id: number
+  feed_title: string | null
+  title: string | null
+  /** Show notes: HTML, sanitized by the server. */
+  description: string | null
+  link: string | null
+  published_at: string | null
+  duration_s: number | null
+  artwork: string | null
+  state: string
+  error: string | null
+  task: TaskStatus | null
+  /** Stored on the server; otherwise it streams from the show's host. */
+  downloaded: boolean
+  chapters: Chapter[]
+  default_speed: number | null
+  playback: Playback | null
+  in_queue: boolean
+}
+
+/** An episode in Up Next. */
+export interface QueueItem {
+  id: number
+  feed_id: number
+  feed_title: string | null
+  title: string | null
+  published_at: string | null
+  duration_s: number | null
+  artwork: string | null
+  position_s: number
+  finished: boolean
+}
+
+export interface PlaybackUpdate {
+  position_s: number
+  speed?: number
+  finished?: boolean
+}
+
 export interface FeedPreview {
   url: string
   title: string
@@ -122,7 +177,7 @@ export const api = {
   feed: (id: number) => request<FeedDetail>('GET', `/feeds/${id}`),
   previewFeed: (url: string) => request<FeedPreview>('POST', '/feeds/preview', { url }),
   subscribe: (body: Subscribe) => request<Feed>('POST', '/feeds', body),
-  updateFeed: (id: number, body: { policy?: Policy; diarize?: boolean }) =>
+  updateFeed: (id: number, body: { policy?: Policy; diarize?: boolean; default_speed?: number }) =>
     request<Feed>('PATCH', `/feeds/${id}`, body),
   unsubscribe: (id: number) => request<undefined>('DELETE', `/feeds/${id}`),
   refreshFeed: (id: number) => request<Feed>('POST', `/feeds/${id}/refresh`),
@@ -133,6 +188,23 @@ export const api = {
     }),
   process: (episodeId: number, now = false) =>
     request<undefined>('POST', `/episodes/${episodeId}/process`, { now }),
+  episode: (id: number) => request<EpisodeDetail>('GET', `/episodes/${id}`),
+  savePlayback: (id: number, body: PlaybackUpdate) =>
+    request<undefined>('PUT', `/playback/${id}`, body),
+  queue: () => request<QueueItem[]>('GET', '/queue'),
+  setQueue: (episodeIds: number[]) =>
+    request<QueueItem[]>('PUT', '/queue', { episode_ids: episodeIds }),
+}
+
+/** Save the place as the page goes away: a beacon outlives the page, where fetch may not. */
+export function beaconPlayback(id: number, body: PlaybackUpdate): void {
+  const data = new Blob([JSON.stringify(body)], { type: 'application/json' })
+  if (!navigator.sendBeacon(`/api/playback/${id}`, data)) void api.savePlayback(id, body)
+}
+
+/** An episode's audio: the stored file with Range, or a redirect to the show's host. */
+export function audioUrl(id: number): string {
+  return `/api/audio/${id}`
 }
 
 export const OPML_EXPORT_URL = '/api/feeds/export-opml'

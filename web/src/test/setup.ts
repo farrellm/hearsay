@@ -1,10 +1,18 @@
 import '@testing-library/jest-dom/vitest'
 
 import { cleanup } from '@testing-library/react'
-import { afterEach, vi } from 'vitest'
+import { afterEach, beforeEach, vi } from 'vitest'
+
+import { installMediaStubs } from './media'
+
+beforeEach(() => {
+  installMediaStubs()
+})
 
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
+  localStorage.clear()
+  window.history.replaceState(null, '', '/')
 })

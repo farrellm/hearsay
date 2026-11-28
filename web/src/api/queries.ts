@@ -19,4 +19,7 @@ export const queries = {
           ? 5_000
           : false,
     }),
+  episode: (id: number) =>
+    queryOptions({ queryKey: ['episodes', id], queryFn: () => api.episode(id) }),
+  queue: () => queryOptions({ queryKey: ['queue'], queryFn: api.queue }),
 }

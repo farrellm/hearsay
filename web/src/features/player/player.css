@@ -1,0 +1,361 @@
+/* The episode screen and the player (docs/ui.md §4.1). */
+
+.episode-head {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+}
+
+.episode-head-text {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.episode-head h2 {
+  font-family: var(--serif);
+  font-size: var(--t-xl);
+  line-height: var(--t-xl-lh);
+  font-weight: 600;
+}
+
+.episode-head .row-note {
+  white-space: normal;
+}
+
+.alert {
+  color: var(--alert);
+}
+
+.stamp {
+  flex: none;
+  min-width: 52px;
+  color: var(--pen);
+  font-size: var(--t-xs);
+  line-height: var(--t-xs-lh);
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+.chapters h3,
+.show-notes summary {
+  padding: 16px 0 8px;
+  font-family: var(--serif);
+  font-size: var(--t-lg);
+  line-height: var(--t-lg-lh);
+  font-weight: 600;
+}
+
+.chapters ol {
+  margin: 0 calc(-1 * var(--gutter));
+  padding: 0;
+  list-style: none;
+}
+
+.chapter {
+  position: relative;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  padding: 10px var(--gutter);
+  border: 0;
+  background: none;
+  font-family: var(--serif);
+  font-size: var(--t-body);
+  line-height: var(--t-body-lh);
+  text-align: left;
+  cursor: pointer;
+}
+
+/* Yellow means now: the chapter being heard gets the marker bar in the gutter. */
+.chapter[aria-current='true']::before {
+  content: '';
+  position: absolute;
+  inset: 8px auto 8px 4px;
+  width: 3px;
+  background: var(--marker);
+}
+
+@media (hover: hover) {
+  .chapter:hover {
+    background: var(--rule);
+  }
+}
+
+.transcript-state {
+  padding: 24px 0;
+  border-top: 1px solid var(--rule);
+  margin-top: 16px;
+  color: var(--graphite);
+}
+
+.show-notes {
+  border-top: 1px solid var(--rule);
+}
+
+.show-notes summary {
+  cursor: pointer;
+}
+
+.show-notes p {
+  padding-bottom: 24px;
+  font-family: var(--serif);
+  font-size: var(--t-body);
+  line-height: var(--t-body-lh);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+/* ── Controls ───────────────────────────────────────────────────────────────── */
+
+.control {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.control svg {
+  width: 28px;
+  height: 28px;
+}
+
+.control-num {
+  position: absolute;
+  font-size: 0.55rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  padding-top: 2px;
+}
+
+.control.play {
+  width: 56px;
+  height: 56px;
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.control.play.small {
+  width: 44px;
+  height: 44px;
+}
+
+.control.play svg {
+  width: 24px;
+  height: 24px;
+}
+
+.control.text {
+  min-width: 56px;
+  font-size: var(--t-sm);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.control.text.on {
+  color: var(--pen);
+}
+
+.controls {
+  max-width: 40rem;
+  margin: 0 auto;
+  padding: 4px var(--gutter) 8px;
+}
+
+.controls-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.player-error {
+  padding: 8px 0;
+  color: var(--alert);
+}
+
+.scrubber {
+  position: relative;
+  padding-top: 12px;
+}
+
+.scrubber-track {
+  position: relative;
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(
+    to right,
+    var(--graphite) calc(var(--at) * 100%),
+    var(--rule) calc(var(--at) * 100%)
+  );
+}
+
+.scrubber-tick {
+  position: absolute;
+  top: -3px;
+  width: 2px;
+  height: 10px;
+  margin-left: -1px;
+  background: var(--paper);
+  box-shadow: 0 0 0 1px var(--rule);
+}
+
+/* The playhead: the one marker-colored dot (docs/ui.md principle 2). */
+.scrubber-head {
+  position: absolute;
+  top: 50%;
+  left: calc(var(--at) * 100%);
+  width: 14px;
+  height: 14px;
+  margin: -7px 0 0 -7px;
+  border-radius: 50%;
+  background: var(--marker);
+  box-shadow: 0 0 0 1px var(--ink-on-marker);
+}
+
+/* The real control: invisible, 44 px tall over the 4 px track. */
+.scrubber input[type='range'] {
+  position: absolute;
+  inset: -8px 0 auto;
+  width: 100%;
+  height: 44px;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.scrubber input[type='range']:focus-visible + .scrubber-bubble,
+.scrubber:has(input:focus-visible) .scrubber-track {
+  outline: 2px solid var(--pen);
+  outline-offset: 6px;
+}
+
+.scrubber-bubble {
+  position: absolute;
+  bottom: calc(100% - 4px);
+  max-width: 70vw;
+  padding: 4px 10px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--ink);
+  color: var(--paper);
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.scrubber-times {
+  display: flex;
+  justify-content: space-between;
+  padding-top: 8px;
+  color: var(--graphite);
+  font-size: var(--t-xs);
+  line-height: var(--t-xs-lh);
+  font-variant-numeric: tabular-nums;
+}
+
+.speed {
+  display: grid;
+  gap: 12px;
+  padding-bottom: 8px;
+}
+
+.speed-value {
+  font-family: var(--serif);
+  font-size: var(--t-2xl);
+  line-height: var(--t-2xl-lh);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.speed input[type='range'] {
+  width: 100%;
+  min-height: 44px;
+  accent-color: var(--pen);
+}
+
+.speed-ends {
+  display: flex;
+  justify-content: space-between;
+  color: var(--graphite);
+}
+
+.sleep-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-bottom: 8px;
+}
+
+/* ── Mini-player ────────────────────────────────────────────────────────────── */
+
+.mini-player {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 40rem;
+  margin: 0 auto;
+  padding: 8px var(--gutter);
+}
+
+.mini-progress {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 2px;
+  background: var(--graphite);
+  transform-origin: left;
+}
+
+.mini-open {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  min-height: 48px;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.mini-title {
+  overflow: hidden;
+  font-family: var(--serif);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── Rows that open an episode ──────────────────────────────────────────────── */
+
+.episode-open,
+.queue-open {
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.queue-open {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}

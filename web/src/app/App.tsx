@@ -1,72 +1,106 @@
 import { useQuery } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 
 import { queries } from '@/api/queries'
 import { ToastProvider } from '@/components/Toast'
 import { LibraryScreen } from '@/features/library/LibraryScreen'
 import { SettingsScreen } from '@/features/library/SettingsScreen'
 import { ShowScreen } from '@/features/library/ShowScreen'
+import { usePlayer } from '@/features/player/context'
+import { Controls } from '@/features/player/Controls'
+import { EpisodeScreen } from '@/features/player/EpisodeScreen'
+import { MiniPlayer } from '@/features/player/MiniPlayer'
+import { PlayerProvider } from '@/features/player/PlayerProvider'
+import { UpNextScreen } from '@/features/upnext/UpNextScreen'
 
+import { episodeFromUrl, type EpisodeRoute, episodeUrl } from './route'
 import { type Tab, TABS } from './tabs'
 
 /** Where the Library tab is: the list of shows, one show, or settings. */
 type LibraryView = { kind: 'shows' } | { kind: 'show'; id: number } | { kind: 'settings' }
 
-/** The app shell (docs/ui.md §3): header, the current tab's screen, and the tab bar. */
+/** The app shell (docs/ui.md §3): header, the current tab's screen, the player and the tab
+ * bar. */
 export function App() {
+  return (
+    <ToastProvider>
+      <PlayerProvider>
+        <Shell />
+      </PlayerProvider>
+    </ToastProvider>
+  )
+}
+
+function Shell() {
   const [tab, setTab] = useState<Tab>('Library')
   const [library, setLibrary] = useState<LibraryView>({ kind: 'shows' })
+  const { episode, openEpisode, closeEpisode } = useEpisodeRoute()
+  const player = usePlayer()
   const health = useQuery(queries.health())
   const toShows = () => setLibrary({ kind: 'shows' })
   const nested = tab === 'Library' && library.kind !== 'shows'
+  const playerOpen = episode !== null && player.episode?.id === episode.id
 
   return (
-    <ToastProvider>
-      <div className="app">
-        <header className="app-header">
-          {nested ? (
-            <button type="button" className="back" onClick={toShows}>
-              ‹ Library
-            </button>
-          ) : (
-            <h1>{tab}</h1>
-          )}
-          {tab === 'Library' && library.kind === 'shows' && (
-            <button
-              type="button"
-              className="btn quiet"
-              onClick={() => setLibrary({ kind: 'settings' })}
-            >
-              Settings
-            </button>
-          )}
-          {nested && library.kind === 'settings' && <h1 className="nested-title">Settings</h1>}
-        </header>
-        {health.isError && (
-          <p className="server-down" role="alert">
-            Couldn't reach the server. Check that Tailscale is connected.
-          </p>
+    <div className="app">
+      <header className="app-header">
+        {episode ? (
+          <button type="button" className="back" onClick={closeEpisode}>
+            ‹ {nested || tab !== 'Library' ? 'Back' : 'Library'}
+          </button>
+        ) : nested ? (
+          <button type="button" className="back" onClick={toShows}>
+            ‹ Library
+          </button>
+        ) : (
+          <h1>{tab}</h1>
         )}
-        <main className="app-main">
-          {tab === 'Library' ? (
-            <Library
-              view={library}
-              onOpenShow={(id) => setLibrary({ kind: 'show', id })}
-              onBack={toShows}
-            />
-          ) : (
-            <Screen tab={tab} />
-          )}
-        </main>
+        {!episode && tab === 'Library' && library.kind === 'shows' && (
+          <button
+            type="button"
+            className="btn quiet"
+            onClick={() => setLibrary({ kind: 'settings' })}
+          >
+            Settings
+          </button>
+        )}
+        {!episode && nested && library.kind === 'settings' && (
+          <h1 className="nested-title">Settings</h1>
+        )}
+      </header>
+      {health.isError && (
+        <p className="server-down" role="alert">
+          Couldn't reach the server. Check that Tailscale is connected.
+        </p>
+      )}
+      <main className="app-main">
+        {episode ? (
+          <EpisodeScreen key={episode.id} id={episode.id} at={episode.t} />
+        ) : tab === 'Library' ? (
+          <Library
+            view={library}
+            onOpenShow={(id) => setLibrary({ kind: 'show', id })}
+            onOpenEpisode={openEpisode}
+            onBack={toShows}
+          />
+        ) : (
+          <Screen tab={tab} onOpenEpisode={openEpisode} />
+        )}
+      </main>
+      <div className="dock">
+        {playerOpen ? <Controls /> : <MiniPlayer onOpen={openEpisode} />}
         <nav className="tab-bar" aria-label="Tabs">
           {TABS.map((t) => (
             <button
               key={t}
               type="button"
-              aria-current={t === tab ? 'page' : undefined}
+              aria-current={t === tab && !episode ? 'page' : undefined}
               onClick={() => {
-                // Tapping the tab you're on goes back to its top.
-                if (t === 'Library') toShows()
+                // Over an episode, the tab you're on closes it, back to where you were; any
+                // other time, Library goes back to the list of shows.
+                const back = episode !== null && t === tab
+                if (episode) closeEpisode()
+                if (t === 'Library' && !back) toShows()
                 setTab(t)
               }}
             >
@@ -75,30 +109,68 @@ export function App() {
           ))}
         </nav>
       </div>
-    </ToastProvider>
+    </div>
   )
+}
+
+/**
+ * The episode screen sits on top of any tab, and has a URL (`/e/12?t=30`) so a link to a
+ * moment opens it from a cold start. Opening it pushes a history entry, so the browser's Back
+ * closes it too.
+ */
+function useEpisodeRoute() {
+  const [episode, setEpisode] = useState<EpisodeRoute | null>(() => episodeFromUrl(window.location))
+
+  useEffect(() => {
+    const onPop = () => setEpisode(episodeFromUrl(window.location))
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+  }, [])
+
+  const openEpisode = useCallback((id: number) => {
+    window.history.pushState({ episode: id }, '', episodeUrl(id))
+    setEpisode({ id })
+  }, [])
+
+  const closeEpisode = useCallback(() => {
+    // Ours to pop if this app pushed it; a cold-started link has nothing behind it.
+    if ((window.history.state as { episode?: number } | null)?.episode !== undefined)
+      window.history.back()
+    else window.history.replaceState(null, '', '/')
+    setEpisode(null)
+  }, [])
+
+  return { episode, openEpisode, closeEpisode }
 }
 
 function Library({
   view,
   onOpenShow,
+  onOpenEpisode,
   onBack,
 }: {
   view: LibraryView
   onOpenShow: (id: number) => void
+  onOpenEpisode: (id: number) => void
   onBack: () => void
 }) {
   switch (view.kind) {
     case 'shows':
       return <LibraryScreen onOpenShow={onOpenShow} />
     case 'show':
-      return <ShowScreen key={view.id} id={view.id} onGone={onBack} />
+      return <ShowScreen key={view.id} id={view.id} onGone={onBack} onOpenEpisode={onOpenEpisode} />
     case 'settings':
       return <SettingsScreen />
   }
 }
 
-function Screen({ tab }: { tab: Exclude<Tab, 'Library'> }) {
+function Screen({
+  tab,
+  onOpenEpisode,
+}: {
+  tab: Exclude<Tab, 'Library'>
+  onOpenEpisode: (id: number) => void
+}) {
   switch (tab) {
     case 'Search':
       return (
@@ -121,11 +193,6 @@ function Screen({ tab }: { tab: Exclude<Tab, 'Library'> }) {
         </section>
       )
     case 'Up Next':
-      return (
-        <section className="empty">
-          <h2>Up Next is empty</h2>
-          <p>Swipe left on any episode to add it here.</p>
-        </section>
-      )
+      return <UpNextScreen onOpenEpisode={onOpenEpisode} />
   }
 }

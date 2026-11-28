@@ -142,14 +142,20 @@ output {
   border-bottom: 1px solid var(--rule);
 }
 
-.tab-bar {
+/* What floats at the bottom: the mini-player or the player's controls, then the tab bar. */
+.dock {
   position: sticky;
   bottom: 0;
+  z-index: 2;
+  background: var(--paper);
+  box-shadow: var(--float-shadow);
+}
+
+.tab-bar {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   padding-bottom: env(safe-area-inset-bottom);
-  background: var(--paper);
-  box-shadow: var(--float-shadow);
+  border-top: 1px solid var(--rule);
 }
 
 .tab-bar button {
@@ -316,7 +322,8 @@ output {
 
 .toast-region {
   position: fixed;
-  inset: auto var(--gutter) calc(env(safe-area-inset-bottom) + 64px);
+  /* Above the tab bar and the mini-player. */
+  inset: auto var(--gutter) calc(env(safe-area-inset-bottom) + 132px);
   z-index: 40;
   display: flex;
   justify-content: center;
