@@ -7,7 +7,9 @@ import { api, type EpisodeSummary, type Feed, type Policy } from '@/api/client'
 import { queries } from '@/api/queries'
 import { Artwork } from '@/components/Artwork'
 import { Sheet } from '@/components/Sheet'
+import { SwipeRow } from '@/components/SwipeRow'
 import { useToast } from '@/components/toast'
+import { usePlayedChange, useQueueChange } from '@/features/player/actions'
 import { formatDate, formatDuration } from '@/lib/format'
 
 /** A show's page: its episodes, newest first (docs/ui.md §4.2). */
@@ -107,9 +109,18 @@ function EpisodeRow({
     episode.duration_s !== null && formatDuration(episode.duration_s),
   ].filter(Boolean)
   const failed = episode.task === 'error'
+  const queue = useQueueChange(episode.id)
+  const played = usePlayedChange({ id: episode.id, feedId, durationS: episode.duration_s })
 
   return (
-    <li className={episode.finished ? 'row episode-row played' : 'row episode-row'}>
+    <SwipeRow
+      className={episode.finished ? 'row episode-row played' : 'row episode-row'}
+      left={{ label: 'Add to Up Next', run: () => queue.mutate(true) }}
+      right={{
+        label: episode.finished ? 'Mark unplayed' : 'Mark played',
+        run: () => played.mutate(!episode.finished),
+      }}
+    >
       <button type="button" className="row-text episode-open" onClick={onOpen}>
         <span className="row-title episode-title">{episode.title ?? 'Untitled episode'}</span>
         <span className="row-note">{meta.join(', ')}</span>
@@ -136,7 +147,7 @@ function EpisodeRow({
       ) : (
         <StateMark episode={episode} />
       )}
-    </li>
+    </SwipeRow>
   )
 }
 

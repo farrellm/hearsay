@@ -113,7 +113,7 @@ describe('Library', () => {
     expect(newest).toHaveTextContent('The battery problem nobody budgets forOct 28, 1 h 12 min')
     expect(within(newest).getByRole('img', { name: 'Queued' })).toBeInTheDocument()
     expect(within(played).getByRole('img', { name: 'Downloaded' })).toBeInTheDocument()
-    expect(played).toHaveClass('played')
+    expect(played.querySelector('.episode-row')).toHaveClass('played')
     // An automatic show: nothing to pick.
     expect(screen.queryByRole('button', { name: 'Transcribe' })).not.toBeInTheDocument()
 

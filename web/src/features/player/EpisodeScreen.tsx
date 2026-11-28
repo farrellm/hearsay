@@ -1,14 +1,14 @@
 import './player.css'
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef } from 'react'
 
-import { api, type EpisodeDetail } from '@/api/client'
+import type { EpisodeDetail } from '@/api/client'
 import { queries } from '@/api/queries'
 import { Artwork } from '@/components/Artwork'
-import { useToast } from '@/components/toast'
 import { formatClock, formatDate, formatDuration } from '@/lib/format'
 
+import { usePlayedChange, useQueueChange } from './actions'
 import { usePlayer } from './context'
 
 /**
@@ -131,20 +131,7 @@ function Stage({ episode }: { episode: EpisodeDetail }) {
 }
 
 function QueueButton({ episode }: { episode: EpisodeDetail }) {
-  const client = useQueryClient()
-  const toast = useToast()
-  const change = useMutation({
-    mutationFn: async (add: boolean) => {
-      const queue = await client.query({ ...queries.queue(), staleTime: 0 })
-      const ids = queue.map((q) => q.id).filter((qid) => qid !== episode.id)
-      return api.setQueue(add ? [...ids, episode.id] : ids)
-    },
-    onSuccess: async (queue, add) => {
-      client.setQueryData(queries.queue().queryKey, queue)
-      toast(add ? 'Added to Up Next' : 'Removed from Up Next')
-      await client.invalidateQueries(queries.episode(episode.id))
-    },
-  })
+  const change = useQueueChange(episode.id)
   const inQueue = change.isPending ? change.variables : episode.in_queue
   return (
     <button
@@ -159,22 +146,11 @@ function QueueButton({ episode }: { episode: EpisodeDetail }) {
 }
 
 function PlayedButton({ episode }: { episode: EpisodeDetail }) {
-  const client = useQueryClient()
   const finished = episode.playback?.finished ?? false
-  const mark = useMutation({
-    mutationFn: (played: boolean) =>
-      api.savePlayback(episode.id, {
-        position_s: played ? (episode.duration_s ?? 0) : 0,
-        finished: played,
-      }),
-    onSuccess: async () => {
-      await Promise.all([
-        client.invalidateQueries(queries.episode(episode.id)),
-        client.invalidateQueries(queries.feeds()),
-        client.invalidateQueries(queries.feed(episode.feed_id)),
-        client.invalidateQueries(queries.queue()),
-      ])
-    },
+  const mark = usePlayedChange({
+    id: episode.id,
+    feedId: episode.feed_id,
+    durationS: episode.duration_s,
   })
   return (
     <button

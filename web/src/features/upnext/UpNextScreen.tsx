@@ -6,7 +6,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, type QueueItem } from '@/api/client'
 import { queries } from '@/api/queries'
 import { Artwork } from '@/components/Artwork'
+import { SwipeRow } from '@/components/SwipeRow'
 import { formatClock, formatDuration } from '@/lib/format'
+
+import { useReorder } from './useReorder'
 
 /** Up Next (docs/ui.md §4.5): the episodes to play, in order. */
 export function UpNextScreen({ onOpenEpisode }: { onOpenEpisode: (id: number) => void }) {
@@ -15,9 +18,8 @@ export function UpNextScreen({ onOpenEpisode }: { onOpenEpisode: (id: number) =>
   const save = useMutation({
     mutationFn: (ids: number[]) => api.setQueue(ids),
     onMutate: (ids) => {
-      // Reorder at once; the server's answer replaces it.
-      const before = queue.data ?? []
-      const byId = new Map(before.map((item) => [item.id, item]))
+      // Change the list at once; the server's answer replaces it.
+      const byId = new Map((queue.data ?? []).map((item) => [item.id, item]))
       client.setQueryData(
         queries.queue().queryKey,
         ids.flatMap((id) => byId.get(id) ?? []),
@@ -28,26 +30,20 @@ export function UpNextScreen({ onOpenEpisode }: { onOpenEpisode: (id: number) =>
     onSettled: (_items, _error, ids) =>
       Promise.all(ids.map((id) => client.invalidateQueries(queries.episode(id)))),
   })
+  const items = queue.data ?? []
+  const ids = items.map((item) => item.id)
+  const { listRef, handle, rowStyle, moving, lifted } = useReorder(ids, (next) => save.mutate(next))
 
   if (queue.isPending) return <p className="loading">Loading</p>
   if (queue.isError) return <p className="form-error">{queue.error.message}</p>
-  const items = queue.data
   if (items.length === 0)
     return (
       <section className="empty">
         <h2>Up Next is empty</h2>
-        <p>Open an episode and choose Add to Up Next.</p>
+        <p>Swipe left on any episode to add it here.</p>
       </section>
     )
 
-  const ids = items.map((item) => item.id)
-  const without = (id: number) => ids.filter((other) => other !== id)
-  const moveUp = (index: number) => {
-    const next = [...ids]
-    const [id] = next.splice(index, 1)
-    if (id !== undefined) next.splice(index - 1, 0, id)
-    save.mutate(next)
-  }
   const anyPlayed = items.some((item) => item.finished)
 
   return (
@@ -63,38 +59,56 @@ export function UpNextScreen({ onOpenEpisode }: { onOpenEpisode: (id: number) =>
           </button>
         </div>
       )}
-      <ol className="rows">
-        {items.map((item, index) => (
-          <li key={item.id} className={item.finished ? 'row queue-row played' : 'row queue-row'}>
-            <button type="button" className="queue-open" onClick={() => onOpenEpisode(item.id)}>
-              <Artwork sha={item.artwork} size={48} />
-              <span className="row-text">
-                <span className="row-title episode-title">{item.title ?? 'Untitled episode'}</span>
-                <span className="row-note">{note(item)}</span>
-              </span>
-            </button>
-            {index > 0 && (
+      <ol ref={listRef} className={moving ? 'rows queue moving' : 'rows queue'}>
+        {items.map((item, index) => {
+          const title = item.title ?? 'Untitled episode'
+          return (
+            <SwipeRow
+              key={item.id}
+              className={['row queue-row', item.finished && 'played', lifted === index && 'lifted']
+                .filter(Boolean)
+                .join(' ')}
+              style={rowStyle(index)}
+              left={{
+                label: 'Remove',
+                run: () => save.mutate(ids.filter((id) => id !== item.id)),
+              }}
+            >
+              <button type="button" className="queue-open" onClick={() => onOpenEpisode(item.id)}>
+                <Artwork sha={item.artwork} size={48} />
+                <span className="row-text">
+                  <span className="row-title episode-title">{title}</span>
+                  <span className="row-note">{note(item)}</span>
+                </span>
+              </button>
               <button
                 type="button"
-                className="btn small quiet"
-                aria-label={`Move ${item.title ?? 'episode'} up`}
-                onClick={() => moveUp(index)}
+                className="drag-handle"
+                aria-label={`Reorder ${title}`}
+                aria-keyshortcuts="ArrowUp ArrowDown"
+                title="Drag to reorder"
+                {...handle(index)}
               >
-                ↑
+                <HandleIcon />
               </button>
-            )}
-            <button
-              type="button"
-              className="btn small quiet"
-              aria-label={`Remove ${item.title ?? 'episode'} from Up Next`}
-              onClick={() => save.mutate(without(item.id))}
-            >
-              Remove
-            </button>
-          </li>
-        ))}
+            </SwipeRow>
+          )
+        })}
       </ol>
     </>
+  )
+}
+
+function HandleIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden>
+      <path
+        d="M5 8h14M5 12h14M5 16h14"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+      />
+    </svg>
   )
 }
 

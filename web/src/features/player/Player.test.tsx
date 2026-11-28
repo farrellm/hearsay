@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { EpisodeDetail, QueueItem } from '@/api/client'
 import { episodeDetail, GRIDLOCK, gridlockDetail, queueItem } from '@/test/fixtures'
+import { drag, layOutRows, swipe } from '@/test/gestures'
 import { audio, metadataLoaded, playTo, playToEnd } from '@/test/media'
 import { mockApi, sentJson } from '@/test/mockApi'
 import { renderApp } from '@/test/render'
@@ -228,7 +229,7 @@ describe('Player', () => {
 })
 
 describe('Up Next', () => {
-  it('reorders, removes and clears played episodes', async () => {
+  it('drags to reorder, swipes to remove and clears played episodes', async () => {
     const fetchMock = server(
       [episodeDetail(1)],
       [queueItem(1, { finished: true }), queueItem(2, { position_s: 320 }), queueItem(3)],
@@ -237,11 +238,36 @@ describe('Up Next', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Up Next' }))
     expect(await screen.findByText('Gridlock, 1:06:40 left')).toBeInTheDocument()
     expect(screen.getByText('Gridlock, Played')).toBeInTheDocument()
+    layOutRows(screen.getByRole('list'), 64)
 
-    await userEvent.click(screen.getByRole('button', { name: 'Move Episode 3 up' }))
-    expect(sentJson(fetchMock, 'PUT /api/queue')).toEqual({ episode_ids: [1, 3, 2] })
-    await userEvent.click(screen.getByRole('button', { name: 'Remove Episode 2 from Up Next' }))
-    expect(sentJson(fetchMock, 'PUT /api/queue')).toEqual({ episode_ids: [1, 3] })
+    // Dragging Episode 3 up by a row puts it above Episode 2.
+    drag(screen.getByRole('button', { name: 'Reorder Episode 3' }), -64)
+    await waitFor(() =>
+      expect(sentJson(fetchMock, 'PUT /api/queue')).toEqual({ episode_ids: [1, 3, 2] }),
+    )
+    await waitFor(() => expect(titles()).toEqual(['Episode 1', 'Episode 3', 'Episode 2']))
+    // A short drag leaves it where it was.
+    const puts = () => fetchMock.mock.calls.filter(([, init]) => init?.method === 'PUT').length
+    const before = puts()
+    drag(screen.getByRole('button', { name: 'Reorder Episode 3' }), 20)
+
+    // The handle's arrow keys move it too.
+    screen.getByRole('button', { name: 'Reorder Episode 1' }).focus()
+    await userEvent.keyboard('{ArrowDown}')
+    await waitFor(() => expect(titles()).toEqual(['Episode 3', 'Episode 1', 'Episode 2']))
+    expect(sentJson(fetchMock, 'PUT /api/queue')).toEqual({ episode_ids: [3, 1, 2] })
+    expect(puts()).toBe(before + 1)
+
+    // Swiping left removes; the swipe doesn't also open the episode.
+    const row = screen.getByRole('button', { name: /^Episode 2/ })
+    swipe(row, -100)
+    fireEvent.click(row)
+    expect(window.location.pathname).toBe('/')
+    await waitFor(() =>
+      expect(sentJson(fetchMock, 'PUT /api/queue')).toEqual({ episode_ids: [3, 1] }),
+    )
+    await waitFor(() => expect(titles()).toEqual(['Episode 3', 'Episode 1']))
+
     await userEvent.click(screen.getByRole('button', { name: 'Clear played' }))
     expect(sentJson(fetchMock, 'PUT /api/queue')).toEqual({ episode_ids: [3] })
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Clear played' })).toBeNull())
@@ -250,7 +276,45 @@ describe('Up Next', () => {
     await userEvent.click(screen.getByRole('button', { name: /^Episode 3/ }))
     expect(window.location.pathname).toBe('/e/3')
   })
+
+  it('takes a short swipe back without removing anything', async () => {
+    const fetchMock = server([], [queueItem(1), queueItem(2)])
+    renderApp()
+    await userEvent.click(screen.getByRole('button', { name: 'Up Next' }))
+    swipe(await screen.findByRole('button', { name: /^Episode 2/ }), -40)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(false)
+  })
 })
+
+describe('Swiping an episode on a show page', () => {
+  it('adds it to Up Next to the left, and marks it played to the right', async () => {
+    const fetchMock = server([episodeDetail(3)], [queueItem(1)])
+    renderApp()
+    await userEvent.click(await screen.findByRole('button', { name: /^Gridlock/ }))
+    const row = await screen.findByRole('button', { name: /^The battery problem/ })
+
+    swipe(row, -100)
+    expect(window.location.pathname).toBe('/')
+    await waitFor(() =>
+      expect(sentJson(fetchMock, 'PUT /api/queue')).toEqual({ episode_ids: [1, 3] }),
+    )
+    expect(await screen.findByRole('status')).toHaveTextContent('Added to Up Next')
+
+    swipe(row, 100)
+    await waitFor(() =>
+      expect(sentJson(fetchMock, 'PUT /api/playback/3')).toEqual({
+        position_s: expect.any(Number) as number,
+        finished: true,
+      }),
+    )
+  })
+})
+
+/** The Up Next list's episode titles, top to bottom. */
+function titles() {
+  return Array.from(document.querySelectorAll('.queue .episode-title'), (el) => el.textContent)
+}
 
 function playback(
   position_s: number,

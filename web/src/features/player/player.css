@@ -359,3 +359,38 @@
   gap: 12px;
   min-width: 0;
 }
+
+/* Up Next (docs/ui.md §4.5): rows step aside while one is dragged. */
+.queue.moving > li {
+  transition: transform 150ms ease-out;
+}
+
+.queue-row.lifted {
+  box-shadow: var(--float-shadow);
+}
+
+.drag-handle {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-right: -10px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--graphite);
+  cursor: grab;
+  /* The handle's moves are all ours: no scrolling, no swiping. */
+  touch-action: none;
+}
+
+.drag-handle svg {
+  width: 22px;
+  height: 22px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .queue.moving > li {
+    transition: none;
+  }
+}
