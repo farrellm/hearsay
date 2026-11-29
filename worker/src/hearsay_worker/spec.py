@@ -4,6 +4,8 @@ The worker writes a `Transcript`; the server stores it compressed and indexes it
 Field names are short because an hour of audio has about 10k words.
 """
 
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -39,3 +41,35 @@ class Transcript(Spec):
     duration_s: float = Field(ge=0)
     speakers: list[str] = []
     segments: list[Segment]
+
+
+# ── The worker's HTTP API (design.md §5.1) ───────────────────────────────────────────────────
+
+JobStatus = Literal["queued", "running", "done", "error"]
+Stage = Literal["decode", "asr", "align", "diarize", "assemble"]
+
+
+class TranscribeRequest(Spec):
+    episode_id: int
+    # Where the server copied the prepared audio; must be inside the worker's inbox.
+    remote_path: str
+    language: str | None = None  # the feed's <language>; None means auto-detect
+    diarize: bool = True
+    num_speakers: int | None = Field(default=None, ge=1)
+
+
+class JobInfo(Spec):
+    id: str
+    episode_id: int
+    remote_path: str
+    status: JobStatus
+    stage: Stage | None = None
+    progress: float = Field(default=0, ge=0, le=1)  # fraction of the job's GPU work done
+    error: str | None = None
+
+
+class WorkerState(Spec):
+    """What the worker holds, for the server's recovery after a restart (design.md §5.3)."""
+
+    jobs: list[JobInfo]  # queued, running and finished jobs this process knows about
+    results: list[str]  # ids of finished jobs whose transcripts haven't been collected (acked)

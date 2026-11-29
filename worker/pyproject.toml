@@ -5,9 +5,22 @@ description = "Hearsay GPU worker: HTTP server running on the Colab VM (ASR, ali
 # Must match the Colab runtime's Python (3.13 as of 2026-11).
 requires-python = ">=3.13,<3.14"
 # The VM never installs this package (the bundle is a tarball of the source), so these only
-# describe what the code imports, for local installs and tests. GPU deps arrive in M2.1.
+# describe what the code imports, for local installs and tests. What the VM installs is
+# requirements-worker.txt.
 dependencies = [
+    "fastapi>=0.141",
     "pydantic>=2.11",
+    "uvicorn>=0.54",
+]
+
+[project.optional-dependencies]
+# Only on the VM (requirements-worker.txt, plus torch from the Colab image); never in CI.
+gpu = [
+    "torch>=2.11",
+    "torchaudio>=2.11",
+    "numpy>=2.2",
+    "faster-whisper>=1.2",
+    "pyannote.audio>=4",
 ]
 
 [build-system]

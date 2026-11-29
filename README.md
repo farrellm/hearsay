@@ -13,7 +13,7 @@ makes them searchable, with a player tied to the transcript.
 | Path | What |
 |---|---|
 | `server/` | Home server (FastAPI + SQLite), package `hearsay`: `api/` routers and error statuses · `db/` schema migrations and queries · `feeds/` RSS, OPML and the poller · `media/` downloads, ffprobe and the artwork cache · `tasks.py` the task queue's stages and runner · `config.py` · `services.py` wiring |
-| `worker/` | GPU worker that runs on the Colab VM, package `hearsay_worker` (`spec.py`: the transcript types both sides share) |
+| `worker/` | GPU worker that runs on the Colab VM, package `hearsay_worker`: `app.py` HTTP API · `jobs.py` queue, one GPU slot, results kept until acked · `pipeline.py` model interfaces, speakers, segments, hallucination filter · `asr.py`, `align.py`, `diarize.py` the real models · `spec.py` the types both sides share. `requirements-worker.txt` is what the VM installs |
 | `web/` | React + Vite PWA: `src/app` shell · `src/features/<part>` screens · `src/components`, `src/hooks`, `src/lib` shared · `src/api` typed client and query options · `src/styles` tokens |
 | `deploy/` | systemd user unit |
 | `spike/` | Throwaway Phase 0 scripts, kept for reference (not linted) |

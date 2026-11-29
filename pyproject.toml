@@ -59,6 +59,11 @@ packages = ["hearsay", "hearsay_worker"]
 module = ["feedparser"]  # untyped; parser.py reads it as Any
 ignore_missing_imports = true
 
+[[tool.mypy.overrides]]
+# The worker's GPU libraries exist only on the VM; its model modules use them as Any.
+module = ["numpy", "torch", "torchaudio", "faster_whisper", "pyannote.*"]
+ignore_missing_imports = true
+
 [tool.pytest.ini_options]
 testpaths = ["server/tests", "worker/tests"]
 asyncio_mode = "auto"

@@ -4,7 +4,10 @@ Status: draft, 2026-11-28. Phase 0 (spikes) is done; see [spikes.md](spikes.md).
 (skeleton), M1.2 (feeds) and M1.3 (downloads) are deployed as `hearsay.service`, and their
 checks passed (a month of polling with no unexplained errors; resume after `kill -9` with the
 same sha256). M1.4 (player) is built and deployed; its check (a week of use as your podcast
-app, plus the M0.4 background-playback checks on the real app) is running.
+app, plus the M0.4 background-playback checks on the real app) is running. M2.1 (worker) is
+done: ASGI tests pass with stub models, and on a hand-started T4 the real worker transcribed
+two queued episodes (26 min English, 54 min Spanish; 7 and 16 speakers) at 11.8× real time
+warm with diarization, in line with Phase 0's 12×. Install to healthy took 38 s on a fresh VM.
 
 ## 1. Overview
 
@@ -152,17 +155,23 @@ The worker exposes:
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| GET | `/health` | GPU name, free VRAM and disk, loaded models, worker version |
-| POST | `/transcribe` | `{episode_id, remote_path, language?, diarize, num_speakers?}` → job id |
-| GET | `/jobs/{id}` | Status and progress (fraction of audio processed) |
-| GET | `/jobs/{id}/events` | SSE progress |
+| GET | `/health` | GPU name, free VRAM and disk, loaded models, worker version, busy and queued counts |
+| POST | `/transcribe` | `{episode_id, remote_path, language?, diarize, num_speakers?}` → job (`spec.JobInfo`) |
+| GET | `/jobs/{id}` | Status, stage and progress (fraction of the job's GPU work done) |
+| GET | `/jobs/{id}/events` | SSE progress (replays from the start, so it can be re-attached) |
+| GET | `/jobs/{id}/result` | The transcript JSON, until acknowledged |
+| DELETE | `/jobs/{id}` | Acknowledge: delete the result and the uploaded audio (or drop a queued job) |
 | POST | `/embed` | `{texts[], model}` → vectors (batch). Not in v1 (§5.2) |
 | POST | `/llm/extract` | `{transcript_text, schema, prompt}` → JSON (only when the LLM runs locally) |
-| GET | `/state` | In-flight jobs and finished results not yet collected (for recovery) |
+| GET | `/state` | Jobs this process knows, and finished results not yet acknowledged (for recovery) |
+| POST | `/shutdown` | Unload the models and exit |
 
 The worker has one GPU job slot. Requests queue in the worker, and the server keeps at most two
 episodes in flight: one running, one uploaded and waiting. That hides upload time behind
-compute.
+compute. `remote_path` must name a file in the worker's inbox (`/content/hearsay/inbox`). A
+finished transcript is written to disk with its job info, and stays there until the server
+acknowledges it, so it survives a dropped tunnel or a worker restart. Re-sending a request for
+a job that is still queued, running or uncollected returns that job instead of a second one.
 
 **ASR stack (benchmarked in Phase 0, [spikes.md](spikes.md) §M0.1):**
 
@@ -173,8 +182,12 @@ compute.
   Phase 0 it mislabelled a Spanish show whose episode opens with English ads.
 - **Segments:** the batched pipeline returns ~30 s VAD chunks, so the worker rebuilds
   segments from the word timings. It splits at sentence ends, speaker changes and pauses of
-  1 s or more, with a 30 s cap. It also drops known Whisper hallucinations ("Thanks for
-  watching", "¡Suscríbete al canal!") on segments that are mostly non-speech.
+  1 s or more, with a 30 s cap. It also drops known Whisper hallucinations. A segment that is
+  only a YouTube sign-off ("Thanks for watching", "¡Suscríbete al canal!") is always dropped,
+  along with pieces of one split off by a pause: in M2.1's real run, pyannote counted the
+  music under them as speech and Whisper was confident. A segment that is only a phrase
+  people do say ("Thank you", "you") is dropped only over what is mostly not speech (outside
+  diarized turns, low confidence, implausibly slow, or Whisper's no-speech score).
 - **Word timestamps:** forced alignment with torchaudio's multilingual `MMS_FA` wav2vec2
   model, a single model for all languages. Whisper's own word timings run about 90 ms early,
   and they're loose. Tight word timings matter for seeking from a tapped word and for

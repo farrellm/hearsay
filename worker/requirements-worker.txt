@@ -1,0 +1,13 @@
+# What the Colab VM installs for the worker (design.md §5.3 bootstrap, step 4), on top of the
+# image's torch/torchaudio. Install with `uv pip install --system -c <constraints>` that pin
+# torch and torchaudio to the image's versions, or the resolver swaps out CUDA torch
+# (spikes.md §M0.1.7).
+fastapi>=0.141
+uvicorn>=0.54
+pydantic>=2.11
+faster-whisper>=1.2
+# CTranslate2 needs CUDA 12 cuBLAS on the CUDA 13 image; asr.py preloads it.
+nvidia-cublas-cu12
+# 3.x doesn't install on torchaudio 2.11; 4.x needs numpy >= 2.2.
+pyannote.audio>=4
+numpy>=2.2
