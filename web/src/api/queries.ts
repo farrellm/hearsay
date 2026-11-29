@@ -9,30 +9,10 @@ export const queries = {
   health: () =>
     queryOptions({ queryKey: ['health'], queryFn: api.health, refetchInterval: 60_000 }),
   feeds: () => queryOptions({ queryKey: ['feeds'], queryFn: api.feeds }),
-  feed: (id: number) =>
-    queryOptions({
-      queryKey: ['feeds', id],
-      queryFn: () => api.feed(id),
-      // Until live events arrive (M2.4), follow downloads by asking again while any are going.
-      refetchInterval: (query) =>
-        query.state.data?.episodes.some((e) => e.task === 'pending' || e.task === 'running')
-          ? 5_000
-          : false,
-    }),
+  // Live events (/api/events) say when these change; nothing polls.
+  feed: (id: number) => queryOptions({ queryKey: ['feeds', id], queryFn: () => api.feed(id) }),
   episode: (id: number) =>
-    queryOptions({
-      queryKey: ['episodes', id],
-      queryFn: () => api.episode(id),
-      // Until live events arrive (M2.4), follow its way through the pipeline by asking again
-      // while something is moving: a stage running, or Transcribe now on its way.
-      refetchInterval: (query) => {
-        const e = query.state.data
-        if (!e) return false
-        return e.task === 'running' || (e.task === 'pending' && e.now) || e.progress !== null
-          ? 3_000
-          : false
-      },
-    }),
+    queryOptions({ queryKey: ['episodes', id], queryFn: () => api.episode(id) }),
   /** The current transcript. It never changes (a new one is a new `version`), and it's keyed
    * apart from the episode, so refreshing the episode doesn't download it again. */
   transcript: (id: number, version: number) =>
@@ -42,4 +22,7 @@ export const queries = {
       staleTime: Infinity,
     }),
   queue: () => queryOptions({ queryKey: ['queue'], queryFn: api.queue }),
+  /** The GPU chip and the Session sheet; `session` events replace it as it changes. */
+  session: () => queryOptions({ queryKey: ['session'], queryFn: api.session }),
+  settings: () => queryOptions({ queryKey: ['settings'], queryFn: api.settings }),
 }

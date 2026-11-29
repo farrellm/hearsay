@@ -1,5 +1,7 @@
 """Request bodies."""
 
+from typing import Any
+
 from pydantic import BaseModel, ConfigDict, Field
 
 from hearsay.db import Policy
@@ -41,3 +43,14 @@ class Playback(Body):
 
 class Queue(Body):
     episode_ids: list[int] = Field(max_length=10_000)
+
+
+class StartSession(Body):
+    over_budget: bool = False  # you confirmed going past this month's budget
+
+
+class Settings(Body):
+    """Changes to the editable sections; each is checked against its full model."""
+
+    scheduler: dict[str, Any] = Field(default_factory=dict)
+    budget: dict[str, Any] = Field(default_factory=dict)

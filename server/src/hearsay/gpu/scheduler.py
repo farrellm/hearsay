@@ -1,8 +1,17 @@
-"""The GPU stage (design.md §5.3): start a session when there is transcription to do, feed the
+"""The GPU stage (design.md §5.3): start a session when the backlog calls for one, feed the
 worker two episodes at a time, store what comes back, and stop once the queue stays empty.
 
-M2.2 starts sessions only for Transcribe now: `min_priority` keeps the drain to that work, so
-nothing else is transcribed (and paid for) before M2.4 adds the backlog rules and the budget.
+A session starts when transcription is ready to run and one of these holds:
+
+- `now`: an episode is queued for Transcribe now;
+- `manual`: Transcribe now on the Session sheet (the whole backlog);
+- `backlog`: at least `min_batch_minutes` of audio is ready;
+- `waited`: the longest-waiting episode has waited `max_wait_hours`.
+
+The budget has the last word (`Budget`): below the reserve nothing starts or is handed out;
+over the month's cap only Transcribe now does (the sheet's asks first). Stopping a session by
+hand holds the automatic rules for `max_wait_hours`. A session older than `max_session_hours`
+finishes what it has, stops, and the rules decide whether a fresh one follows.
 """
 
 import asyncio
@@ -10,17 +19,21 @@ import contextlib
 import logging
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 from colabkit import TunnelError
 
 from hearsay.config import Config
-from hearsay.db import Database, TaskRow, now
+from hearsay.db import Database, TaskRow, WorkRow, now
+from hearsay.events import EventBus
+from hearsay.gpu.budget import Budget
 from hearsay.gpu.session import INBOX, SessionError, SessionManager
 from hearsay.gpu.worker_client import WorkerError, WorkerUnreachableError
 from hearsay.media.download import AudioStore
-from hearsay.tasks import PREPARE, TRANSCRIBE, Priority, retry_at
+from hearsay.tasks import DOWNLOAD, PREPARE, TRANSCRIBE, Priority, retry_at
 from hearsay.transcripts import TranscriptStore
 from hearsay_worker.spec import Stage, TranscribeRequest, Transcript
 
@@ -28,6 +41,11 @@ log = logging.getLogger(__name__)
 
 IN_FLIGHT = 2  # one running, one uploaded and waiting (design.md §5.1)
 LABEL = "Transcription failed"
+PIPELINE = (DOWNLOAD, PREPARE, TRANSCRIBE)  # the stages an episode waits in for a transcript
+# Audio seconds per GPU second until sessions have measured it: Phase 0's T4 with speakers
+# told apart (spikes.md §M0.1).
+PHASE0_REAL_TIME_FACTOR = 12.0
+NOTHING = Priority.NOW + 1  # a drain floor that hands nothing out
 
 
 class Intervals:
@@ -35,6 +53,7 @@ class Intervals:
 
     tick = 30.0  # how often the drain looks again without being woken
     start_backoff = 300.0  # after a session failed to start, before trying again
+    budget_check = 300.0  # how often a running session reads the account's units again
 
 
 @dataclass
@@ -58,7 +77,10 @@ class Transcriber:
         sessions: SessionManager,
         audio: AudioStore,
         transcripts: TranscriptStore,
+        budget: Budget,
+        bus: EventBus,
         queued: Callable[[], None],
+        changed: Callable[[int], None] = lambda _: None,
         intervals: Intervals | None = None,
     ) -> None:
         self.config = config
@@ -66,11 +88,15 @@ class Transcriber:
         self.sessions = sessions
         self.audio = audio
         self.transcripts = transcripts
+        self.budget = budget
+        self.bus = bus
         self.queued = queued  # called when this queued another stage (a missing prepare)
+        self.changed = changed  # called with an episode whose transcription moved on
         self.iv = intervals or Intervals()
-        self.min_priority: int | None = Priority.NOW
         self.progress: dict[int, Progress] = {}  # by episode
         self.error: str | None = None  # why the last session failed to start
+        # Automatic starts wait until then after you stopped a session by hand.
+        self.held_until: datetime | None = None
         self._wake = asyncio.Event()
         self._jobs: dict[asyncio.Task[None], TaskRow] = {}
         self._upload = asyncio.Lock()
@@ -78,23 +104,112 @@ class Transcriber:
         self._start_after = 0.0
         self._current: asyncio.Task[None] | None = None  # the session being run
         self._stop_requested = False
+        self._manual_requested = False  # Transcribe now on the Session sheet, not started yet
+        self._manual = False  # the session running was started that way
+        self._announcing = False
+        self._handed = 0  # episodes the session has handed to the worker
+        sessions.on_change = self.announce
 
     def wake(self) -> None:
         self._wake.set()
 
+    # -- the rules -------------------------------------------------------------------------
+
+    def _floor(self) -> int | None:
+        """The lowest priority the drain hands out now (None: anything)."""
+        budget = self.budget.status()
+        if budget.below_reserve:
+            return NOTHING
+        if budget.over_cap and not self._manual:
+            return Priority.NOW
+        return None
+
     def _wanted(self) -> bool:
-        return self.db.has_runnable(TRANSCRIBE, now(), self.min_priority)
+        return self.db.has_runnable(TRANSCRIBE, now(), self._floor())
+
+    def _ready(self) -> list[WorkRow]:
+        """Episodes the GPU could take now."""
+        at = now()
+        return [
+            w
+            for w in self.db.open_work([TRANSCRIBE])
+            if w["status"] == "pending" and (w["not_before"] is None or w["not_before"] <= at)
+        ]
+
+    def _held(self) -> bool:
+        return self.held_until is not None and datetime.now(UTC) < self.held_until
+
+    def _rule(self) -> str | None:  # noqa: PLR0911 - one return per rule
+        """Which rule says a session should start now (the budget aside), or None."""
+        ready = self._ready()
+        if not ready:
+            if not self.db.open_work(PIPELINE):
+                self._manual_requested = False  # nothing left that it asked for
+            return None
+        if self._manual_requested:
+            return "manual"
+        if any(w["priority"] >= Priority.NOW for w in ready):
+            return "now"
+        if self._held():
+            return None
+        sched = self.config.scheduler
+        if sum(w["duration_s"] or 0 for w in ready) >= sched.min_batch_minutes * 60:
+            return "backlog"
+        oldest = min(_waiting_since(w) for w in ready)
+        if datetime.now(UTC) - oldest >= timedelta(hours=sched.max_wait_hours):
+            return "waited"
+        return None
+
+    async def _may_start(self, rule: str) -> bool:
+        """The budget's say, from a fresh reading of the account."""
+        await self.budget.refresh()
+        budget = self.budget.status()
+        if budget.below_reserve:
+            return False
+        return rule in ("now", "manual") or not budget.over_cap
+
+    def next_start(self) -> str | None:
+        """When the `waited` rule will start a session for what's ready, if nothing sooner
+        does (the Session sheet's "or by 9:40 pm")."""
+        ready = self._ready()
+        if not ready:
+            return None
+        at = min(_waiting_since(w) for w in ready) + timedelta(
+            hours=self.config.scheduler.max_wait_hours
+        )
+        if self.held_until is not None:
+            at = max(at, self.held_until)
+        return at.isoformat(timespec="seconds")
+
+    def start_now(self) -> None:
+        """Transcribe now on the Session sheet: a session for everything waiting, now."""
+        self._manual_requested = True
+        self.held_until = None
+        self._start_after = 0.0
+        self.error = None
+        self._wake.set()
+        self.announce()
+
+    # -- the loop --------------------------------------------------------------------------
 
     async def run(self) -> None:
-        """Start a session whenever transcription is wanted, forever."""
+        """Start a session whenever the rules call for one, forever."""
         if n := self.db.reset_running(TRANSCRIBE):
             log.info("re-queueing %d transcriptions interrupted by a restart", n)
         await self.sessions.recover()
         try:
             while True:
-                if self._wanted() and time.monotonic() >= self._start_after:
+                rule = self._rule()
+                if (
+                    rule is not None
+                    and time.monotonic() >= self._start_after
+                    and await self._may_start(rule)
+                ):
                     self._stop_requested = False
-                    self._current = asyncio.create_task(self._session())
+                    self._manual = rule == "manual"
+                    self._manual_requested = False
+                    log.info("starting a session (%s)", rule)
+                    self._current = asyncio.create_task(self._session(rule))
                     try:
                         await asyncio.shield(self._current)
                     except asyncio.CancelledError:
@@ -102,6 +217,8 @@ class Transcriber:
                             raise
                     finally:
                         self._current = None
+                        self._manual = False
+                        self.announce()
                 await self._sleep()
         finally:
             if self._current is not None:
@@ -117,6 +234,8 @@ class Transcriber:
         if current is None or current.done():
             return
         self._stop_requested = True
+        self._manual_requested = False
+        self.held_until = datetime.now(UTC) + timedelta(hours=self.config.scheduler.max_wait_hours)
         if self.sessions.state == "starting":
             current.cancel()  # start() stops the VM on its way out
         self._wake.set()
@@ -127,12 +246,101 @@ class Transcriber:
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(self._wake.wait(), self.iv.tick)
 
+    # -- what the Session sheet shows ------------------------------------------------------
+
+    def announce(self) -> None:
+        """Publish the status soon: changes that come together are published once."""
+        if self._announcing:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        self._announcing = True
+        loop.call_soon(self._announce)
+
+    def _announce(self) -> None:
+        self._announcing = False
+        try:
+            self.bus.publish({"type": "session", **self.status()})
+        except Exception:
+            log.exception("publishing the session status failed")
+
+    def real_time_factor(self, gpu: str) -> float:
+        return self.db.real_time_factor(gpu) or PHASE0_REAL_TIME_FACTOR
+
+    def status(self) -> dict[str, Any]:
+        """The GPU chip and the Session sheet (ui.md §4.6), in one snapshot."""
+        sessions = self.sessions
+        session = sessions.session if sessions.active else None
+        work = self.db.open_work(PIPELINE)
+        seconds = sum(w["duration_s"] or 0 for w in work)
+        gpu = session["gpu"] if session else self.config.scheduler.gpus[0]
+        rtf = self.real_time_factor(gpu)
+        rate = self.budget.rate(gpu)
+        budget = self.budget.status()
+        current = None
+        for w in work:
+            progress = self.progress.get(w["episode_id"])
+            if progress is not None and (current is None or progress.status == "running"):
+                current = {
+                    "episode": w["episode_id"],
+                    "title": w["title"],
+                    "feed_title": w["feed_title"],
+                    **asdict(progress),
+                }
+        paused = None
+        if budget.below_reserve:
+            paused = "reserve"
+        elif budget.over_cap and not self._manual:
+            paused = "budget"
+        return {
+            "session": session,
+            "step": sessions.step if session else None,
+            "worker": sessions.health if session else None,
+            "error": None if session else self.error,
+            "current": current,
+            "done": self.db.transcribed_in(session["id"]) if session else 0,
+            "waiting": {
+                "episodes": len(work),
+                "seconds": seconds,
+                "unknown": sum(w["duration_s"] is None for w in work),
+            },
+            "estimate": {
+                "gpu": gpu,
+                "real_time_factor": rtf,
+                "rate": rate,
+                "gpu_seconds": seconds / rtf,
+                "units": seconds / rtf / 3600 * rate,
+            },
+            "budget": asdict(budget),
+            "paused": paused,
+            "rules": {
+                "min_batch_minutes": self.config.scheduler.min_batch_minutes,
+                "next_start": None if session else self.next_start(),
+                "held_until": self.held_until.isoformat(timespec="seconds")
+                if self._held() and self.held_until
+                else None,
+                "requested": self._manual_requested,
+            },
+        }
+
+    def ahead_of(self, episode_id: int) -> float | None:
+        """Seconds of audio the pipeline takes before this episode; None if it isn't
+        waiting."""
+        ahead = 0.0
+        for w in self.db.open_work(PIPELINE):
+            if w["episode_id"] == episode_id:
+                return ahead
+            ahead += w["duration_s"] or 0
+        return None
+
     # -- one session -----------------------------------------------------------------------
 
-    async def _session(self) -> None:
+    async def _session(self, rule: str) -> None:
         try:
             try:
-                await self.sessions.start()
+                await self.sessions.start(rule)
             except SessionError as e:
                 self.error = str(e)
                 self._start_after = time.monotonic() + self.iv.start_backoff
@@ -157,34 +365,52 @@ class Transcriber:
             await self.sessions.stop(reason)
 
     async def _drain(self) -> str:
-        """Feed the worker until the queue has been empty for the idle grace. Returns why the
-        session should end."""
-        grace = self.config.scheduler.idle_grace_minutes * 60
+        """Feed the worker until the queue has been empty for the idle grace, or the session
+        is old enough to rotate. Returns why the session should end."""
+        started = time.monotonic()
+        checked = started
         idle_since: float | None = None
+        self._handed = 0
         while True:
+            sched = self.config.scheduler  # settings may change mid-session
             if self._stop_requested:
                 return "stopped"
             if not self.sessions.ready:
                 return "lost"
-            self._fill()
-            if self._jobs or self._wanted():
+            if time.monotonic() - checked >= self.iv.budget_check:
+                await self.budget.refresh(timedelta(0))
+                checked = time.monotonic()
+            # (A session that hasn't handed anything out has nothing to finish.)
+            rotating = (
+                self._handed > 0 and time.monotonic() - started >= sched.max_session_hours * 3600
+            )
+            if rotating:
+                # Hand out nothing more; stop once what's in flight is done.
+                if not self._jobs:
+                    log.info("session reached %s h: rotating", sched.max_session_hours)
+                    return "rotated"
+            else:
+                self._fill()
+            if self._jobs or (not rotating and self._wanted()):
                 idle_since = None
             else:
                 idle_since = idle_since or time.monotonic()
-                if time.monotonic() - idle_since >= grace:
+                if time.monotonic() - idle_since >= sched.idle_grace_minutes * 60:
                     return "idle"
             await self._sleep()
 
     def _fill(self) -> None:
         while len(self._jobs) < IN_FLIGHT:
-            task = self.db.claim(TRANSCRIBE, now(), self.min_priority)
+            task = self.db.claim(TRANSCRIBE, now(), self._floor())
             if task is None:
                 return
             if self.sessions.session is not None:
                 self.db.set_task_session(task["id"], self.sessions.session["id"])
+            self._handed += 1
             job = asyncio.create_task(self._job(task))
             self._jobs[job] = task
             job.add_done_callback(self._job_done)
+            self.changed(task["episode_id"])
 
     def _job_done(self, job: asyncio.Task[None]) -> None:
         self._jobs.pop(job, None)
@@ -214,6 +440,8 @@ class Transcriber:
             self._failed(task, f"Unexpected error: {e}")
         finally:
             self.progress.pop(episode_id, None)
+            if self.db.episode_exists(episode_id):
+                self.changed(episode_id)
 
     async def _transcribe(self, task: TaskRow) -> None:
         episode_id = task["episode_id"]
@@ -235,7 +463,7 @@ class Transcriber:
         if worker is None or tunnel is None:
             raise _Lost("no worker")
 
-        self.progress[episode_id] = Progress("uploading")
+        self._progress(episode_id, Progress("uploading"))
         name = f"{episode_id}-{sha[:16]}.opus"
         try:
             async with self._upload:  # one upload at a time: the waiting one, behind compute
@@ -249,8 +477,8 @@ class Transcriber:
                 diarize=feed["diarize"] if feed else True,
             )
             job = await worker.transcribe(request)
-            self.progress[episode_id] = Progress("queued")
-            error = await self._follow(episode_id, job.id)
+            self._progress(episode_id, Progress("queued"))
+            error, gpu_seconds = await self._follow(episode_id, job.id)
             if error is not None:
                 await worker.ack(job.id)
                 self._failed(task, error)
@@ -261,29 +489,46 @@ class Transcriber:
         except WorkerError as e:
             self._failed(task, str(e))
             return
-        await self._store(task, sha, local, transcript)
+        await self._store(task, sha, local, transcript, gpu_seconds)
         with contextlib.suppress(WorkerError):
             await worker.ack(job.id)
 
-    async def _follow(self, episode_id: int, job_id: str) -> str | None:
-        """Follow the job's events to its end. Returns its error, or None when it's done."""
+    async def _follow(self, episode_id: int, job_id: str) -> tuple[str | None, float | None]:
+        """Follow the job's events to its end. Returns its error (None when it's done), and
+        how long it ran on the GPU."""
         worker = self.sessions.worker
         assert worker is not None
+        running_at: float | None = None
         async for event in worker.events(job_id):
             kind = event.get("t")
+            if kind in ("running", "progress") and running_at is None:
+                running_at = time.monotonic()
             if kind == "running":
-                self.progress[episode_id] = Progress("running")
+                self._progress(episode_id, Progress("running"))
             elif kind == "progress":
-                self.progress[episode_id] = Progress(
-                    "running", event.get("stage"), float(event.get("progress", 0))
+                self._progress(
+                    episode_id,
+                    Progress("running", event.get("stage"), float(event.get("progress", 0))),
                 )
             elif kind == "done":
-                return None
+                return None, None if running_at is None else time.monotonic() - running_at
             elif kind == "error":
-                return str(event.get("message") or "The worker failed")
+                return str(event.get("message") or "The worker failed"), None
         raise _Lost("the job's event stream ended early")
 
-    async def _store(self, task: TaskRow, sha: str, local: Path, transcript: Transcript) -> None:
+    def _progress(self, episode_id: int, progress: Progress) -> None:
+        self.progress[episode_id] = progress
+        self.bus.publish({"type": "progress", "episode": episode_id, **asdict(progress)})
+        self.announce()
+
+    async def _store(
+        self,
+        task: TaskRow,
+        sha: str,
+        local: Path,
+        transcript: Transcript,
+        gpu_seconds: float | None,
+    ) -> None:
         episode_id = task["episode_id"]
         episode = self.db.episode(episode_id)
         if episode is None:
@@ -294,7 +539,10 @@ class Transcriber:
             log.info("episode %d's audio changed during transcription; redoing it", episode_id)
             self.db.release_task(task["id"])
             return
-        await self.transcripts.add(episode_id, transcript)
+        session = self.sessions.session
+        await self.transcripts.add(
+            episode_id, transcript, session["gpu"] if session else None, gpu_seconds
+        )
         with self.db.transaction():
             self.db.finish_task(task["id"], input_ref=sha)
             self.db.update_episode(episode_id, state="transcribed", error=None)
@@ -331,6 +579,12 @@ class Transcriber:
             elif not await self.sessions.reconnect():
                 await self.sessions.fail("Lost the worker")
         self._wake.set()
+
+
+def _waiting_since(w: WorkRow) -> datetime:
+    """When an episode became ready for the GPU (a retry, when its wait ended)."""
+    since = max(w["created_at"], w["not_before"] or "")
+    return datetime.fromisoformat(since)
 
 
 def _language(code: str | None) -> str | None:

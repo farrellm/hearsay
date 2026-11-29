@@ -46,6 +46,8 @@ async def get_episode(episode_id: int, svc: Svc) -> dict[str, Any]:
         # A transcription in flight: uploading, queued on the worker, or running.
         "progress": None if progress is None else asdict(progress),
         "session": session_summary(svc),
+        # Seconds of audio the pipeline takes before this episode, while it waits.
+        "ahead_s": svc.transcriber.ahead_of(episode_id),
     }
 
 
@@ -119,4 +121,5 @@ async def get_queue(svc: Svc) -> list[QueueItem]:
 @router.put("/queue")
 async def set_queue(body: Queue, svc: Svc) -> list[QueueItem]:
     svc.db.set_queue(body.episode_ids)
+    svc.transcriber.announce()  # Up Next changes the order work is taken in
     return svc.db.queue()

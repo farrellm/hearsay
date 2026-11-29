@@ -11,11 +11,15 @@ warm with diarization, in line with Phase 0's 12×. Install to healthy took 38 s
 M2.2 (one episode, end to end) is done: on a scratch server, Transcribe now on a 22 min episode
 prepared it, started a T4 (`new` to healthy worker in 71 s, install included), transcribed it
 in 3 min with cold model loads (338 segments, 5 speakers), stored the transcript and stopped
-the VM after the idle grace, with no manual steps. Until M2.4, only Transcribe now starts a
-session; other episodes are prepared and wait. M2.3 (transcript view) is built: on a scratch
+the VM after the idle grace, with no manual steps. M2.3 (transcript view) is built: on a scratch
 server with a real 68 min transcript, a cold-start link (`/e/<id>?t=600`) loaded the episode
 paused at 10:00 with that line a third of the way down. The rest of its check (the word
-highlight tracking the speech at 1× and 2×) needs the phone, once deployed.
+highlight tracking the speech at 1× and 2×) needs the phone, once deployed. M2.4 (automatic
+scheduling) is built: the start rules, priority order, rotation, budget and reserve, the
+measured real-time factor, live events, the GPU chip and the Session sheet, tested against the
+fake Colab and the real worker app; a scratch server served the status, settings and event
+stream. Its check (a week of `auto` feeds transcribed with no action, under the cap, no session
+outliving its idle grace) starts once it's deployed.
 
 ## 1. Overview
 
@@ -289,13 +293,24 @@ Degas starts sessions by hand. Hearsay starts them from the backlog.
   session if the backlog still meets the start rule. A long backfill becomes several
   sessions instead of one that gets cut off.
 - **Priority:** Process now > episodes in your Up Next > new episodes from `auto` feeds,
-  newest first > backfill, newest first.
+  newest first > backfill, newest first. Up Next's priority isn't stored on the tasks: the
+  queue queries raise an episode to it while it's in Up Next, so it drops back when it leaves.
+- **Stopping by hand** puts the work in flight back below Process now, and holds the automatic
+  rules for `max_wait_hours`, so the session you stopped isn't restarted at the next tick.
+  Process now still starts one. A retry's wait counts from when the retry is due, so an old
+  episode's retries don't each start a session through the `max_wait_hours` rule.
 - **Budget:** `colab usage` gives the account's balance and burn rate, as in Degas. The rate
   is read before and after `new` to get this session's rate. A monthly compute-unit cap
   (`budget_units_per_month`) and a reserve floor (`min_balance`, so Hearsay never uses the
   last units Degas might want) are both checked before starting, and every 5 min while
   running. When the cap is hit, automatic starts pause until the next month. Process now
-  still works, after a confirmation.
+  still works, after a confirmation. A session's rate is what `colab new` added to the
+  account's (as in Degas); when another VM came or went meanwhile, the GPU's last measured rate
+  (or Colab's rough one) stands in. The month's spend is each session's rate times its time up,
+  in the server's local calendar month. A session that crosses the cap stops handing out all
+  but Process now work, so it ends at its idle grace; below the reserve it hands out nothing.
+  The Session sheet changes the thresholds, GPU, cap and reserve (`/api/settings`); the changes
+  are kept in `settings`, over `hearsay.toml`.
 - **Sharing the account with Degas:** colabkit reports every VM on the account. Hearsay only
   ever touches its own session name (`hearsay`). If the account's assignment count says
   another VM is up, Hearsay still starts, since Colab allows several, but the session sheet
@@ -472,9 +487,13 @@ size. Revisit quantized or ANN indexes past about 1M chunks.
 
 ### 8.4 Real-time factor
 
-The minutes of audio processed per GPU-minute are measured for each (GPU, engine) from
-`sessions` and `tasks`. They feed the backfill estimates, the "this will take about 40 min
-of T4 time" prompts, and the compute-unit estimates.
+The minutes of audio processed per GPU-minute are measured from each transcription: the
+transcript records its GPU and the time from the worker starting the job to its result (upload
+and queueing overlap other work, so they aren't counted). The factor for a GPU is taken over its
+last 50 transcriptions, so it follows the current engine and the usual mix of diarized and
+solo shows; until there are any, Phase 0's 12× stands. It feeds the backfill estimates, the
+"this will take about 40 min of T4 time" prompts, and the compute-unit estimates (at the
+GPU's measured unit rate).
 
 ## 9. Player
 

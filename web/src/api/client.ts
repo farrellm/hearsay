@@ -145,6 +145,8 @@ export interface EpisodeDetail {
   progress: TranscribeProgress | null
   /** The transcription session, while one is up (or the last one's failure to start). */
   session: SessionSummary | null
+  /** Seconds of audio the pipeline takes before this episode, while it waits. */
+  ahead_s: number | null
 }
 
 /** The current transcript version (the words come from `/transcript`). */
@@ -184,7 +186,7 @@ interface Segment {
   words?: { w: string; s: number; e: number; p?: number }[]
 }
 
-interface TranscribeProgress {
+export interface TranscribeProgress {
   status: 'uploading' | 'queued' | 'running'
   stage: 'decode' | 'asr' | 'align' | 'diarize' | 'assemble' | null
   /** 0–1, of the job's GPU work. */
@@ -197,6 +199,84 @@ interface SessionSummary {
   step: string | null
   gpu: string | null
   error: string | null
+}
+
+/** A transcription session, as stored (design.md §7.2). */
+interface SessionRow {
+  id: number
+  gpu: string
+  state: 'starting' | 'ready' | 'stopping' | 'ended'
+  started_at: string
+  ready_at: string | null
+  /** Compute units an hour, once measured. */
+  unit_rate: number | null
+  started_by: 'now' | 'manual' | 'backlog' | 'waited' | null
+}
+
+/** What the GPU chip and the Session sheet show (docs/ui.md §4.6). */
+export interface SessionStatus {
+  /** The live session; null when none is up. */
+  session: SessionRow | null
+  /** What starting or stopping is doing now. */
+  step: string | null
+  /** Why the last session failed to start. */
+  error: string | null
+  /** The episode being transcribed. */
+  current:
+    | (TranscribeProgress & { episode: number; title: string | null; feed_title: string | null })
+    | null
+  /** Episodes this session has transcribed. */
+  done: number
+  /** Episodes on their way to a transcript: downloading, preparing, or ready for the GPU. */
+  waiting: { episodes: number; seconds: number; unknown: number }
+  /** What the waiting audio will take, at the measured real-time factor. */
+  estimate: {
+    gpu: string
+    real_time_factor: number
+    /** Compute units an hour on that GPU. */
+    rate: number
+    gpu_seconds: number
+    units: number
+  }
+  budget: {
+    /** Units a month for automatic sessions; null: no cap. */
+    cap: number | null
+    spent: number
+    balance: number | null
+    min_balance: number
+    checked_at: string | null
+    /** The start of next month, when the cap resets. */
+    resets_at: string
+    over_cap: boolean
+    below_reserve: boolean
+  }
+  /** Why automatic sessions aren't starting. */
+  paused: 'budget' | 'reserve' | null
+  rules: {
+    min_batch_minutes: number
+    /** When the longest wait will start a session, if nothing sooner does. */
+    next_start: string | null
+    /** Automatic sessions wait until then, after you stopped one. */
+    held_until: string | null
+    /** Transcribe now was asked for on the sheet, and is waiting for audio. */
+    requested: boolean
+  }
+}
+
+/** The settings the Session sheet changes (hearsay.toml's [scheduler] and [budget]). */
+export interface SessionSettings {
+  scheduler: {
+    min_batch_minutes: number
+    max_wait_hours: number
+    idle_grace_minutes: number
+    max_session_hours: number
+    gpus: string[]
+  }
+  budget: { units_per_month: number | null; min_balance: number }
+}
+
+export type SettingsChange = {
+  [K in keyof SessionSettings]?: Partial<SessionSettings[K]>
 }
 
 /** An episode in Up Next. */
@@ -259,6 +339,12 @@ export const api = {
   transcript: (id: number) => request<Transcript>('GET', `/episodes/${id}/transcript`),
   savePlayback: (id: number, body: PlaybackUpdate) =>
     request<undefined>('PUT', `/playback/${id}`, body),
+  session: () => request<SessionStatus>('GET', '/session'),
+  startSession: (overBudget = false) =>
+    request<undefined>('POST', '/session', { over_budget: overBudget }),
+  stopSession: () => request<undefined>('DELETE', '/session'),
+  settings: () => request<SessionSettings>('GET', '/settings'),
+  saveSettings: (change: SettingsChange) => request<SessionSettings>('PUT', '/settings', change),
   queue: () => request<QueueItem[]>('GET', '/queue'),
   setQueue: (episodeIds: number[]) =>
     request<QueueItem[]>('PUT', '/queue', { episode_ids: episodeIds }),

@@ -32,8 +32,13 @@ from hearsay.db.rows import (
     SpeakerRow,
     TaskRow,
     TranscriptRow,
+    WorkRow,
 )
 from hearsay.db.schema import migrate, schema_version
+
+# The priority of an episode in Up Next (hearsay.tasks.Priority.UP_NEXT): its tasks run at
+# least this high while it's there, and drop back when it leaves (design.md §5.3).
+UP_NEXT_PRIORITY = 20
 
 
 def now() -> str:
@@ -414,13 +419,12 @@ class Database:
         return cur.rowcount
 
     def claim(self, stage: str, at: str, min_priority: int | None = None) -> TaskRow | None:
-        """Mark the next runnable task of `stage` running and return it: highest priority, then
-        oldest, skipping retries whose `not_before` is after `at`, and tasks below
-        `min_priority`."""
+        """Mark the next runnable task of `stage` running and return it, in `_ORDER`, skipping
+        retries whose `not_before` is after `at`, and tasks below `min_priority`."""
         row = self.conn.execute(
             f"""
             UPDATE tasks SET status = 'running', updated_at = ?
-            WHERE id = ({_RUNNABLE} ORDER BY priority DESC, created_at, id LIMIT 1)
+            WHERE id = ({_RUNNABLE} {_ORDER} LIMIT 1)
             RETURNING {_TASK_COLS}
             """,  # noqa: S608
             [now(), stage, at, min_priority],
@@ -434,6 +438,28 @@ class Database:
             [stage, at, min_priority],
         ).fetchone()
         return bool(row[0])
+
+    def open_work(self, stages: Iterable[str]) -> list[WorkRow]:
+        """Episodes on their way to a transcript: each one's open task in `stages`, in the
+        order they'll be taken. Re-downloads of transcribed episodes aren't counted."""
+        stages = list(stages)
+        marks = ", ".join("?" for _ in stages)
+        rows = self.conn.execute(
+            f"""
+            SELECT t.id AS task_id, t.episode_id, e.feed_id, t.stage, t.status,
+                {_EFFECTIVE} AS priority, t.not_before, t.created_at, e.title,
+                f.title AS feed_title, e.duration_s
+            FROM tasks t
+            JOIN episodes e ON e.id = t.episode_id
+            JOIN feeds f ON f.id = e.feed_id
+            WHERE t.stage IN ({marks}) AND t.status IN ('pending', 'running')
+                AND NOT EXISTS (
+                    SELECT 1 FROM transcripts r WHERE r.episode_id = t.episode_id AND r.is_current)
+            {_ORDER}
+            """,  # noqa: S608
+            stages,
+        )
+        return _rows(rows, WorkRow)
 
     def next_retry_at(self, stage: str) -> str | None:
         row = self.conn.execute(
@@ -477,6 +503,44 @@ class Database:
     def update_session(self, id_: int, **fields: Unpack[SessionUpdate]) -> None:
         self._update("sessions", id_, fields)
 
+    def sessions_since(self, at: str) -> list[SessionRow]:
+        """Sessions that were up at any time from `at` on."""
+        rows = self.conn.execute(
+            "SELECT * FROM sessions WHERE ended_at IS NULL OR ended_at >= ? ORDER BY id", [at]
+        )
+        return _rows(rows, SessionRow)
+
+    def unit_rate(self, gpu: str) -> float | None:
+        """The compute units an hour the last measured session on `gpu` cost."""
+        row = self.conn.execute(
+            "SELECT unit_rate FROM sessions WHERE gpu = ? AND unit_rate IS NOT NULL"
+            " ORDER BY id DESC LIMIT 1",
+            [gpu],
+        ).fetchone()
+        return None if row is None else float(row[0])
+
+    def transcribed_in(self, session_id: int) -> int:
+        row = self.conn.execute(
+            "SELECT count(*) FROM tasks WHERE session_id = ? AND stage = 'transcribe'"
+            " AND status = 'done'",
+            [session_id],
+        ).fetchone()
+        n: int = row[0]
+        return n
+
+    def real_time_factor(self, gpu: str, recent: int = 50) -> float | None:
+        """Audio seconds per GPU second over the last `recent` transcriptions on `gpu`
+        (design.md §8.4); None before there are any. Recent ones carry the current engine."""
+        row = self.conn.execute(
+            "SELECT sum(duration_s), sum(gpu_seconds) FROM (SELECT duration_s, gpu_seconds"
+            " FROM transcripts WHERE gpu = ? AND gpu_seconds > 0 AND duration_s > 0"
+            " ORDER BY id DESC LIMIT ?)",
+            [gpu, recent],
+        ).fetchone()
+        if row[0] is None or not row[1]:
+            return None
+        return float(row[0]) / float(row[1])
+
     def add_session_audio(self, id_: int, minutes: float) -> None:
         self.conn.execute(
             "UPDATE sessions SET audio_minutes_processed = audio_minutes_processed + ?"
@@ -504,9 +568,10 @@ class Database:
             [t["episode_id"]],
         )
         cur = self.conn.execute(
-            "INSERT INTO transcripts"
-            " (episode_id, version, engine, language, path, word_count, created_at, is_current)"
-            " VALUES (:episode_id, :version, :engine, :language, :path, :word_count, :at, 1)",
+            "INSERT INTO transcripts (episode_id, version, engine, language, path, word_count,"
+            " duration_s, gpu, gpu_seconds, created_at, is_current)"
+            " VALUES (:episode_id, :version, :engine, :language, :path, :word_count,"
+            " :duration_s, :gpu, :gpu_seconds, :at, 1)",
             {**t, "at": now()},
         )
         assert cur.lastrowid is not None
@@ -551,6 +616,20 @@ class Database:
             SpeakerRow(label=r["label"], name=r["name"], guessed=bool(r["guessed"])) for r in rows
         ]
 
+    # -- settings --------------------------------------------------------------------------
+
+    def setting(self, key: str) -> Any:
+        """A stored setting (JSON), or None."""
+        row = self.conn.execute("SELECT value FROM settings WHERE key = ?", [key]).fetchone()
+        return None if row is None else json.loads(row[0])
+
+    def set_setting(self, key: str, value: Any) -> None:
+        self.conn.execute(
+            "INSERT INTO settings (key, value) VALUES (?, ?)"
+            " ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            [key, json.dumps(value)],
+        )
+
     # -- images ----------------------------------------------------------------------------
 
     def image(self, url: str) -> ImageRow | None:
@@ -567,10 +646,22 @@ class Database:
 
 
 _TASK_COLS = "id, episode_id, stage, status, priority, attempts, not_before, last_error, input_ref"
+# A task's priority, raised to Up Next's while its episode is in Up Next.
+_EFFECTIVE = (
+    "max(t.priority, CASE WHEN EXISTS (SELECT 1 FROM queue q WHERE q.episode_id = t.episode_id)"  # noqa: S608 - constants only
+    f" THEN {UP_NEXT_PRIORITY} ELSE 0 END)"
+)
 # Pending tasks of a stage (?1) that may run at a time (?2), from a priority (?3, NULL: any).
 _RUNNABLE = (
-    "SELECT id FROM tasks WHERE stage = ? AND status = 'pending'"
-    " AND (not_before IS NULL OR not_before <= ?) AND priority >= coalesce(?, priority)"
+    "SELECT t.id FROM tasks t JOIN episodes e ON e.id = t.episode_id"  # noqa: S608
+    " WHERE t.stage = ? AND t.status = 'pending'"
+    " AND (t.not_before IS NULL OR t.not_before <= ?)"
+    f" AND {_EFFECTIVE} >= coalesce(?, 0)"
+)
+# The order work is taken in (design.md §5.3): Transcribe now, Up Next, new episodes, backfill;
+# newest first within each.
+_ORDER = (
+    f"ORDER BY {_EFFECTIVE} DESC, e.published_at IS NULL, e.published_at DESC, t.created_at, t.id"
 )
 
 

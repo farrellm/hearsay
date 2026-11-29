@@ -194,6 +194,17 @@ MIGRATIONS: tuple[str, ...] = (
         AND NOT EXISTS (SELECT 1 FROM tasks p WHERE p.episode_id = e.id AND p.stage != 'download')
         AND NOT EXISTS (SELECT 1 FROM transcripts r WHERE r.episode_id = e.id);
     """,
+    # 5: M2.4 scheduling: what each transcription took on which GPU (the measured real-time
+    # factor, design.md §8.4), and what started each session.
+    """
+    ALTER TABLE transcripts ADD COLUMN duration_s REAL;
+    ALTER TABLE transcripts ADD COLUMN gpu TEXT;
+    -- From the worker starting the job to its result: GPU time, without upload or queueing.
+    ALTER TABLE transcripts ADD COLUMN gpu_seconds REAL;
+
+    -- now (Transcribe now on an episode), manual (on the Session sheet), backlog, waited.
+    ALTER TABLE sessions ADD COLUMN started_by TEXT;
+    """,
 )
 
 SCHEMA_VERSION = len(MIGRATIONS)

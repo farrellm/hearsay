@@ -7,7 +7,7 @@ import type { EpisodeDetail } from '@/api/client'
 import { queries } from '@/api/queries'
 import { Artwork } from '@/components/Artwork'
 import { Transcript } from '@/features/transcript/Transcript'
-import { formatClock, formatDate, formatDuration } from '@/lib/format'
+import { formatClock, formatDate, formatDuration, formatRough } from '@/lib/format'
 
 import { usePlayedChange, useQueueChange, useTranscribeNow } from './actions'
 import { usePlayer } from './context'
@@ -204,9 +204,13 @@ function TranscriptState({ episode }: { episode: EpisodeDetail }) {
           ? 'Preparing the audio.'
           : null
     if (!episode.now) {
+      const ahead =
+        episode.ahead_s !== null && episode.ahead_s > 0
+          ? ` About ${formatRough(episode.ahead_s)} of audio is ahead of it.`
+          : ''
       body = (
         <>
-          <p>{doing ?? 'Waiting for the next session.'}</p>
+          <p>{doing ?? `Waiting for the next session.${ahead}`}</p>
           {now}
         </>
       )

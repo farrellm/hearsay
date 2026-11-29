@@ -4,6 +4,7 @@ import type {
   FeedDetail,
   FeedSummary,
   QueueItem,
+  SessionStatus,
   Transcript,
 } from '@/api/client'
 
@@ -91,6 +92,7 @@ export function episodeDetail(id: number, changes: Partial<EpisodeDetail> = {}):
     transcript: null,
     progress: null,
     session: null,
+    ahead_s: null,
     ...changes,
   }
 }
@@ -155,4 +157,32 @@ export const TRANSCRIPT: Transcript = {
     const words = timed(text, start)
     return { i, start, end: (words.at(-1)?.e ?? start) + 0.1, speaker, text, words }
   }),
+}
+
+/** The Session status with nothing running and nothing waiting. */
+export const IDLE_SESSION: SessionStatus = {
+  session: null,
+  step: null,
+  error: null,
+  current: null,
+  done: 0,
+  waiting: { episodes: 0, seconds: 0, unknown: 0 },
+  estimate: { gpu: 'T4', real_time_factor: 12, rate: 1.8, gpu_seconds: 0, units: 0 },
+  budget: {
+    cap: 50,
+    spent: 14,
+    balance: 86,
+    min_balance: 10,
+    checked_at: '2026-11-29T12:00:00+00:00',
+    resets_at: '2026-12-01T00:00:00-05:00',
+    over_cap: false,
+    below_reserve: false,
+  },
+  paused: null,
+  rules: { min_batch_minutes: 120, next_start: null, held_until: null, requested: false },
+}
+
+/** A session status, from idle. */
+export function sessionStatus(changes: Partial<SessionStatus> = {}): SessionStatus {
+  return { ...IDLE_SESSION, ...changes }
 }

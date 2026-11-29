@@ -165,13 +165,16 @@ class SessionRow(TypedDict):
     ended_at: str | None
     end_reason: str | None
     error: str | None
-    unit_rate: float | None
+    unit_rate: float | None  # compute units an hour, as `colab usage` showed it added
     audio_minutes_processed: float
+    started_by: str | None  # now, manual, backlog, waited
 
 
 class SessionUpdate(TypedDict, total=False):
     gpu: str
     state: SessionState
+    unit_rate: float
+    started_by: str
     ready_at: str | None
     ended_at: str | None
     end_reason: str | None
@@ -199,6 +202,9 @@ class NewTranscript(TypedDict):
     language: str | None
     path: str
     word_count: int
+    duration_s: float
+    gpu: str | None  # the GPU it ran on, and for how long (the real-time factor, §8.4)
+    gpu_seconds: float | None
 
 
 class SpeakerRow(TypedDict):
@@ -268,3 +274,20 @@ class QueueItem(TypedDict):
     artwork: str | None
     position_s: float  # where playback is
     finished: bool
+
+
+class WorkRow(TypedDict):
+    """An episode on its way to a transcript: its open download, prepare or transcribe task,
+    in the order the pipeline takes them (design.md §5.3)."""
+
+    task_id: int
+    episode_id: int
+    feed_id: int
+    stage: str
+    status: TaskStatus  # pending or running
+    priority: int  # raised to Up Next's while the episode is in Up Next
+    not_before: str | None
+    created_at: str
+    title: str | None
+    feed_title: str | None
+    duration_s: float | None

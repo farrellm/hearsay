@@ -8,10 +8,12 @@ from dataclasses import dataclass, field
 import httpx2
 from colabkit import SshTunnel, Tunnel
 
-from hearsay.config import Config
+from hearsay.config import Config, apply_settings
 from hearsay.db import Database
+from hearsay.events import EventBus
 from hearsay.feeds.fetch import http_client
 from hearsay.feeds.service import Feeds
+from hearsay.gpu.budget import Budget
 from hearsay.gpu.cli import Colab, ColabCli
 from hearsay.gpu.scheduler import Transcriber
 from hearsay.gpu.session import SessionManager
@@ -26,6 +28,7 @@ from hearsay.transcripts import TranscriptStore
 class Services:
     config: Config
     db: Database
+    bus: EventBus
     http: httpx2.AsyncClient
     images: ImageCache
     feeds: Feeds
@@ -33,6 +36,7 @@ class Services:
     downloads: Downloads
     prepares: Prepares
     transcripts: TranscriptStore
+    budget: Budget
     sessions: SessionManager
     transcriber: Transcriber
     # Run the poller, the stage runners and the GPU scheduler (tests drive them themselves).
@@ -75,6 +79,8 @@ def build_services(  # noqa: PLR0913 - tests replace the outside world, piece by
 ) -> Services:
     config.data_dir.mkdir(parents=True, exist_ok=True)
     db = Database(config.db_path)
+    apply_settings(config, db)  # what the Session sheet changed, over hearsay.toml
+    bus = EventBus()
     http = http or http_client()
     images = ImageCache(db, config.data_dir / "images", http)
     audio = AudioStore(config.data_dir)
@@ -93,30 +99,48 @@ def build_services(  # noqa: PLR0913 - tests replace the outside world, piece by
     def worker_client(tunnel: Tunnel) -> WorkerClient:
         return WorkerClient(f"http://127.0.0.1:{tunnel.local_port}")
 
+    budget = Budget(config, db, cli)
     sessions = SessionManager(
-        config, db, cli, tunnel_factory or ssh_tunnel, worker_factory or worker_client
+        config, db, cli, tunnel_factory or ssh_tunnel, worker_factory or worker_client, budget
     )
-    # Work queued anywhere in the pipeline wakes every runner; they're built after this.
+    # Work queued anywhere in the pipeline wakes every runner, and changes what the Session
+    # sheet shows; the runners are built after this.
     wake: list[Callable[[], None]] = []
 
     def queued() -> None:
         for w in wake:
             w()
 
-    downloads = Downloads(db, http, audio, queued)
-    prepares = Prepares(db, audio, queued)
-    transcriber = Transcriber(config, db, sessions, audio, transcripts, queued)
-    wake.extend([downloads.wake, prepares.wake, transcriber.wake])
+    def changed(episode_id: int) -> None:
+        """An episode moved along the pipeline: the app fetches it (and its show) again."""
+        episode = db.episode(episode_id)
+        if episode is not None:
+            bus.publish({"type": "episode", "id": episode_id, "feed": episode["feed_id"]})
+        transcriber.announce()
+
+    def polled() -> None:
+        """A poll (or your pick) added episodes or queued work: the show lists change."""
+        bus.publish({"type": "feeds"})
+        queued()
+
+    downloads = Downloads(db, http, audio, queued, changed)
+    prepares = Prepares(db, audio, queued, changed)
+    transcriber = Transcriber(
+        config, db, sessions, audio, transcripts, budget, bus, queued, changed
+    )
+    wake.extend([downloads.wake, prepares.wake, transcriber.wake, transcriber.announce])
     return Services(
         config=config,
         db=db,
+        bus=bus,
         http=http,
         images=images,
-        feeds=Feeds(db, http, images, queued=queued),
+        feeds=Feeds(db, http, images, queued=polled),
         audio=audio,
         downloads=downloads,
         prepares=prepares,
         transcripts=transcripts,
+        budget=budget,
         sessions=sessions,
         transcriber=transcriber,
         background=background,

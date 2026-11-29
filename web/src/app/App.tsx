@@ -11,11 +11,13 @@ import { Controls } from '@/features/player/Controls'
 import { EpisodeScreen } from '@/features/player/EpisodeScreen'
 import { MiniPlayer } from '@/features/player/MiniPlayer'
 import { PlayerProvider } from '@/features/player/PlayerProvider'
+import { GpuChip } from '@/features/session/SessionSheet'
 import { UpNextScreen } from '@/features/upnext/UpNextScreen'
 import { useHeightVar } from '@/hooks/useHeightVar'
 
 import { episodeFromUrl, type EpisodeRoute, episodeUrl } from './route'
 import { type Tab, TABS } from './tabs'
+import { useServerEvents } from './useServerEvents'
 
 /** Where the Library tab is: the list of shows, one show, or settings. */
 type LibraryView = { kind: 'shows' } | { kind: 'show'; id: number } | { kind: 'settings' }
@@ -38,6 +40,7 @@ function Shell() {
   const { episode, openEpisode, closeEpisode } = useEpisodeRoute()
   const player = usePlayer()
   const health = useQuery(queries.health())
+  useServerEvents()
   const toShows = () => setLibrary({ kind: 'shows' })
   const nested = tab === 'Library' && library.kind !== 'shows'
   const playerOpen = episode !== null && player.episode?.id === episode.id
@@ -60,17 +63,22 @@ function Shell() {
         ) : (
           <h1>{tab}</h1>
         )}
-        {!episode && tab === 'Library' && library.kind === 'shows' && (
-          <button
-            type="button"
-            className="btn quiet"
-            onClick={() => setLibrary({ kind: 'settings' })}
-          >
-            Settings
-          </button>
-        )}
         {!episode && nested && library.kind === 'settings' && (
           <h1 className="nested-title">Settings</h1>
+        )}
+        {!episode && (
+          <div className="header-actions">
+            {tab === 'Library' && library.kind === 'shows' && (
+              <button
+                type="button"
+                className="btn quiet"
+                onClick={() => setLibrary({ kind: 'settings' })}
+              >
+                Settings
+              </button>
+            )}
+            <GpuChip />
+          </div>
         )}
       </header>
       {health.isError && (

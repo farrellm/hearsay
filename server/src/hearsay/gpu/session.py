@@ -20,8 +20,9 @@ from colabkit import Tunnel, TunnelError
 from hearsay.config import Config
 from hearsay.db import Database, SessionRow, SessionUpdate, now
 from hearsay.errors import HearsayError
+from hearsay.gpu.budget import Budget
 from hearsay.gpu.bundle import REQUIREMENTS_NAME, Bundle, build_bundle
-from hearsay.gpu.cli import Colab, ColabError, ColabNoGpu
+from hearsay.gpu.cli import Colab, ColabError, ColabNoGpu, Usage
 from hearsay.gpu.worker_client import WorkerClient, WorkerError
 
 log = logging.getLogger(__name__)
@@ -115,12 +116,14 @@ class SessionManager:
         colab: Colab,
         tunnel_factory: Callable[[], Tunnel],
         worker_factory: Callable[[Tunnel], WorkerClient],
+        budget: Budget,
         bundle: Callable[[], Bundle] = build_bundle,
         intervals: Intervals | None = None,
     ) -> None:
         self.config = config
         self.db = db
         self.colab = colab
+        self.budget = budget
         self._tunnel_factory = tunnel_factory
         self._worker_factory = worker_factory
         self._bundle = bundle
@@ -131,6 +134,7 @@ class SessionManager:
         self.worker: WorkerClient | None = None
         self.health: dict[str, Any] | None = None
         self.step: str | None = None  # what starting or stopping is doing now, for the UI
+        self.on_change: Callable[[], None] = lambda: None  # state or step changed
 
     # -- state -----------------------------------------------------------------------------
 
@@ -153,21 +157,25 @@ class SessionManager:
         assert self.session is not None
         self.db.update_session(self.session["id"], **fields)
         self.session = self.db.session(self.session["id"])
+        self.on_change()
 
     def _step(self, text: str | None) -> None:
         self.step = text
         if text:
             log.info("session: %s", text)
+        self.on_change()
 
     # -- start / stop ----------------------------------------------------------------------
 
-    async def start(self) -> None:
+    async def start(self, started_by: str) -> None:
         """Allocate a VM (down the GPU list when one isn't available), and start the worker.
-        Returns once it's healthy. On failure the VM is stopped and SessionError raised."""
+        Returns once it's healthy. On failure the VM is stopped and SessionError raised.
+        `started_by` records why (the scheduler's rule)."""
         if self.active:
             raise SessionError("A session is already active")
         gpus = self.config.scheduler.gpus
         self.session = self.db.session(self.db.create_session(gpus[0]))
+        self._update(started_by=started_by)
         self.health = None
         try:
             await self._allocate(gpus)
@@ -192,18 +200,34 @@ class SessionManager:
             log.info("session %d ready on %s", self.session["id"], self.session["gpu"])
 
     async def _allocate(self, gpus: list[str]) -> None:
+        base = await self.budget.read()  # the account before, to tell this VM's rate apart
         last: ColabError | None = None
         for gpu in gpus:
             self._step(f"Allocating a {gpu}")
             self._update(gpu=gpu)
             try:
                 await self.colab.new(gpu)
-                return
             except ColabNoGpu as e:
                 log.info("no %s available: %s", gpu, e)
                 last = e
+                continue
+            self._attribute(base, await self.budget.read())
+            return
         assert last is not None
         raise last
+
+    def _attribute(self, base: Usage | None, usage: Usage | None) -> None:
+        """This VM's rate is what `colab new` added to the account's, if it added one VM
+        (Degas's may have come or gone meanwhile; then the GPU's last known rate stands)."""
+        if (
+            base is None
+            or usage is None
+            or usage.assignments != base.assignments + 1
+            or usage.rate_per_hour <= base.rate_per_hour
+        ):
+            log.info("couldn't tell this session's unit rate apart from the account's")
+            return
+        self._update(unit_rate=round(usage.rate_per_hour - base.rate_per_hour, 3))
 
     async def stop(self, reason: str) -> None:
         """Shut the worker down and stop the VM."""
@@ -230,10 +254,10 @@ class SessionManager:
                 await self.colab.stop()
             except ColabError as e:
                 log.warning("colab stop failed: %s", e)
-        if self.session is not None:
-            self._update(state="ended", ended_at=now(), end_reason=reason, error=error)
         self.step = None
         self.health = None
+        if self.session is not None:
+            self._update(state="ended", ended_at=now(), end_reason=reason, error=error)
 
     async def _teardown(self) -> None:
         if self.worker is not None:

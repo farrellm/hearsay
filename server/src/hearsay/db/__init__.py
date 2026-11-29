@@ -1,6 +1,6 @@
 """SQLite metadata store (design.md §7.2)."""
 
-from hearsay.db.database import Database, now
+from hearsay.db.database import UP_NEXT_PRIORITY, Database, now
 from hearsay.db.rows import (
     EpisodeDetail,
     EpisodeFields,
@@ -19,11 +19,13 @@ from hearsay.db.rows import (
     SpeakerRow,
     TaskRow,
     TranscriptRow,
+    WorkRow,
 )
 from hearsay.db.schema import SCHEMA_VERSION
 
 __all__ = [
     "SCHEMA_VERSION",
+    "UP_NEXT_PRIORITY",
     "Database",
     "EpisodeDetail",
     "EpisodeFields",
@@ -42,5 +44,6 @@ __all__ = [
     "SpeakerRow",
     "TaskRow",
     "TranscriptRow",
+    "WorkRow",
     "now",
 ]

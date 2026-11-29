@@ -48,12 +48,16 @@ describe('Library', () => {
     const sheet = await screen.findByRole('dialog', { name: 'Add a show' })
     expect(await within(sheet).findByRole('heading', { name: 'Gridlock' })).toBeInTheDocument()
     expect(sheet).toHaveTextContent('Dana, 12 episodes')
-    expect(sheet).toHaveTextContent('About 10 h of audio, roughly 50 min on the GPU.')
+    expect(sheet).toHaveTextContent(
+      'About 10 h of audio, roughly 50 min on the GPU and 1.5 compute units.',
+    )
 
     // Fewer episodes, and only the ones I pick from now on.
     await userEvent.click(within(sheet).getByRole('button', { name: 'Fewer' }))
     expect(within(sheet).getByLabelText('Episodes to transcribe')).toHaveTextContent('9')
-    expect(sheet).toHaveTextContent('About 9 h of audio, roughly 45 min on the GPU.')
+    expect(sheet).toHaveTextContent(
+      'About 9 h of audio, roughly 45 min on the GPU and 1.4 compute units.',
+    )
     await userEvent.click(within(sheet).getByLabelText('Only when I choose'))
     await userEvent.click(within(sheet).getByRole('button', { name: 'Subscribe' }))
 

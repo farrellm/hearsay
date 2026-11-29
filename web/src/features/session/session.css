@@ -1,0 +1,133 @@
+/* The GPU chip and the Session sheet (docs/ui.md §4.6). */
+
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.gpu-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 14px;
+  overflow: hidden;
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  background: none;
+  color: var(--ink);
+  font-size: var(--t-sm);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.gpu-chip.alert {
+  border-color: var(--alert);
+  color: var(--alert);
+}
+
+/* The thin progress line under the label, inside the pill. */
+.gpu-chip-line {
+  position: absolute;
+  inset: auto 14px 8px;
+  height: 2px;
+  background: var(--rule);
+}
+
+.gpu-chip-line span {
+  display: block;
+  height: 100%;
+  background: var(--pen);
+  transition: width 0.4s ease;
+}
+
+.session-sheet {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+}
+
+.session-block {
+  display: grid;
+  gap: 6px;
+  justify-self: stretch;
+  padding: 12px 0;
+  border-top: 1px solid var(--rule);
+}
+
+.session-block:first-child {
+  border-top: 0;
+}
+
+.session-current {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.session-current > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-pct {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.meter {
+  height: 4px;
+  background: var(--rule);
+}
+
+.meter span {
+  display: block;
+  height: 100%;
+  background: var(--pen);
+}
+
+.meter.over span {
+  background: var(--alert);
+}
+
+.session-confirm {
+  display: grid;
+  gap: 8px;
+}
+
+.session-settings {
+  display: grid;
+  gap: 16px;
+  justify-self: stretch;
+}
+
+.field {
+  display: grid;
+  gap: 4px;
+}
+
+.field-input {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.field input,
+.field select {
+  width: 8rem;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gpu-chip-line span {
+    transition: none;
+  }
+}

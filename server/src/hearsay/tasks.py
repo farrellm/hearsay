@@ -7,7 +7,8 @@ error once the failure can't be fixed by trying again. A row left running by a s
 stopped is pending again at the next start, so the work is redone, never done twice at once.
 
 A finished stage queues the next one at its own priority, so Transcribe now carries through
-download, prepare and transcribe. The server runs download and prepare here; the GPU stage
+download, prepare and transcribe. An episode in Up Next runs at least at Up Next's priority
+(the queries raise it; it isn't stored). The server runs download and prepare here; the GPU stage
 (transcribe) is claimed by `hearsay.gpu.scheduler`.
 """
 
@@ -20,7 +21,7 @@ from enum import IntEnum
 
 import httpx2
 
-from hearsay.db import Database, TaskRow, now
+from hearsay.db import UP_NEXT_PRIORITY, Database, TaskRow, now
 from hearsay.media.download import AudioStore, DownloadError, audio_format, fetch_audio
 from hearsay.media.ffmpeg import MediaError, prepare_audio, probe_audio
 
@@ -45,7 +46,7 @@ class Priority(IntEnum):
 
     BACKFILL = 0
     NEW = 10  # a new episode of an automatic show, or one you picked
-    UP_NEXT = 20
+    UP_NEXT = UP_NEXT_PRIORITY  # while the episode is in Up Next (not stored on the task)
     NOW = 30
 
 
@@ -92,9 +93,15 @@ class StageRunner:
     # The episode's error when a task fails for good: "<label>: <why>".
     label: str
 
-    def __init__(self, db: Database, queued: Callable[[], None] = lambda: None) -> None:
+    def __init__(
+        self,
+        db: Database,
+        queued: Callable[[], None] = lambda: None,
+        changed: Callable[[int], None] = lambda _: None,
+    ) -> None:
         self.db = db
         self.queued = queued  # called after this stage queued the next one
+        self.changed = changed  # called with an episode whose task finished or failed
         self._wake = asyncio.Event()
         self._running: set[asyncio.Task[None]] = set()
 
@@ -132,6 +139,7 @@ class StageRunner:
             job = asyncio.create_task(self._run(task))
             self._running.add(job)
             job.add_done_callback(self._done)
+            self.changed(task["episode_id"])  # it's running now
 
     def _done(self, job: asyncio.Task[None]) -> None:
         self._running.discard(job)
@@ -152,6 +160,8 @@ class StageRunner:
         except Exception as e:
             log.exception("%s of episode %d failed", self.stage, task["episode_id"])
             self._failed(task, f"Unexpected error: {e}", permanent=False)
+        if self.db.episode_exists(task["episode_id"]):
+            self.changed(task["episode_id"])
 
     async def _work(self, task: TaskRow) -> None:
         raise NotImplementedError
@@ -191,8 +201,9 @@ class Downloads(StageRunner):
         http: httpx2.AsyncClient,
         store: AudioStore,
         queued: Callable[[], None] = lambda: None,
+        changed: Callable[[int], None] = lambda _: None,
     ) -> None:
-        super().__init__(db, queued)
+        super().__init__(db, queued, changed)
         self.http = http
         self.store = store
 
@@ -260,9 +271,13 @@ class Prepares(StageRunner):
     label = "Couldn't prepare the audio"
 
     def __init__(
-        self, db: Database, store: AudioStore, queued: Callable[[], None] = lambda: None
+        self,
+        db: Database,
+        store: AudioStore,
+        queued: Callable[[], None] = lambda: None,
+        changed: Callable[[int], None] = lambda _: None,
     ) -> None:
-        super().__init__(db, queued)
+        super().__init__(db, queued, changed)
         self.store = store
 
     async def _work(self, task: TaskRow) -> None:

@@ -131,22 +131,6 @@ async def test_transcribe_now_runs_end_to_end(gpu: Gpu, mp3: bytes) -> None:
         assert stored.segments[0].words[0].w == "Hello"
 
 
-async def test_only_transcribe_now_starts_a_session(gpu: Gpu, mp3: bytes) -> None:
-    """Until M2.4's scheduling rules and budget, other work is prepared and waits."""
-    gpu.web.audio(AUDIO, Audio(mp3))
-    async with gpu.running() as s:
-        ep = add_episode(s)
-        s.feeds.process(ep)  # "Transcribe" on a manual show: new-episode priority
-        await wait_for(lambda: tasks(s, ep).get(TRANSCRIBE) == ("pending", Priority.NEW))
-        await asyncio.sleep(0.1)
-        assert gpu.colab.calls == []
-
-        # Transcribe now on the same episode raises it, and a session takes it.
-        s.feeds.process(ep, now=True)
-        await wait_for(lambda: s.db.current_transcript(ep) is not None and session_ended(s))
-        assert gpu.colab.calls == ["new T4", "exec", "stop"]
-
-
 async def test_a_second_session_reuses_the_install(gpu: Gpu, mp3: bytes) -> None:
     gpu.web.audio(AUDIO, Audio(mp3))
     gpu.web.audio("https://cdn.example/2.mp3", Audio(mp3 + b"\0"))

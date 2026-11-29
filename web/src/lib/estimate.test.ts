@@ -8,8 +8,13 @@ describe('estimate', () => {
     expect(estimate([3600, null, 1800])).toEqual({
       audioSeconds: 5400,
       gpuSeconds: 450,
+      units: 0.225,
       unknown: 1,
     })
+  })
+
+  it('uses what the server measured', () => {
+    expect(estimate([7200], 24, 2)).toMatchObject({ gpuSeconds: 300, units: (300 / 3600) * 2 })
   })
 })
 

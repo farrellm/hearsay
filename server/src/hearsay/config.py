@@ -3,9 +3,12 @@
 import os
 import tomllib
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+
+if TYPE_CHECKING:
+    from hearsay.db import Database
 
 # Repository checkout: <repo>/server/src/hearsay/config.py
 _REPO = Path(__file__).resolve().parents[3]
@@ -32,7 +35,7 @@ class SchedulerConfig(Section):
     max_wait_hours: float = Field(default=6, gt=0)
     idle_grace_minutes: float = Field(default=5, ge=0)
     max_session_hours: float = Field(default=10, gt=0)
-    gpus: list[str] = ["T4"]  # tried in order when `colab new` finds no GPU
+    gpus: list[str] = Field(default=["T4"], min_length=1)  # tried in order on `ColabNoGpu`
     keepalive_exec_minutes: float | None = None  # off: Phase 0 found it unnecessary
 
 
@@ -120,3 +123,33 @@ def load_config(path: Path | None = None) -> Config:
             "push": config.push.model_copy(update={"key_file": resolve(config.push.key_file)}),
         }
     )
+
+
+# Sections the Session sheet can change (ui.md §4.6). What it changed is kept in the
+# `settings` table, key by key, over what hearsay.toml says.
+EDITABLE: dict[str, type[Section]] = {"scheduler": SchedulerConfig, "budget": BudgetConfig}
+
+
+def apply_settings(config: Config, db: "Database") -> None:
+    """Lay the stored changes over `config`'s editable sections."""
+    for name, kind in EDITABLE.items():
+        changed = db.setting(name) or {}
+        if changed:
+            base = getattr(config, name).model_dump()
+            setattr(config, name, kind.model_validate({**base, **changed}))
+
+
+def change_settings(config: Config, db: "Database", changes: dict[str, dict[str, Any]]) -> None:
+    """Validate and apply changes to the editable sections, and keep them. Raises
+    pydantic's ValidationError (nothing is changed) for an unknown key or a bad value."""
+    updated: dict[str, Section] = {}
+    for name, patch in changes.items():
+        kind = EDITABLE.get(name)
+        if kind is None:
+            raise KeyError(name)
+        updated[name] = kind.model_validate({**getattr(config, name).model_dump(), **patch})
+    with db.transaction():
+        for name, patch in changes.items():
+            db.set_setting(name, {**(db.setting(name) or {}), **patch})
+    for name, section in updated.items():
+        setattr(config, name, section)

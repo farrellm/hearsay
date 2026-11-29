@@ -18,9 +18,15 @@ class TranscriptStore:
         self.db = db
         self.data_dir = data_dir
 
-    async def add(self, episode_id: int, transcript: Transcript) -> int:
+    async def add(
+        self,
+        episode_id: int,
+        transcript: Transcript,
+        gpu: str | None = None,
+        gpu_seconds: float | None = None,
+    ) -> int:
         """Store a new version of the episode's transcript, and make it the current one.
-        Returns its id."""
+        `gpu` and `gpu_seconds` say what making it took. Returns its id."""
         version = self.db.next_transcript_version(episode_id)
         relative = f"transcripts/{episode_id}/{version}.json.gz"
         data = transcript.model_dump_json(exclude_none=True).encode()
@@ -37,6 +43,9 @@ class TranscriptStore:
             language=transcript.language,
             path=relative,
             word_count=words,
+            duration_s=transcript.duration_s,
+            gpu=gpu,
+            gpu_seconds=gpu_seconds,
         )
         with self.db.transaction():
             return self.db.add_transcript(row, segments, transcript.speakers)

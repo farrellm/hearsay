@@ -1,12 +1,13 @@
 import './library.css'
 
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useEffectEvent, useState } from 'react'
 
 import { api, type FeedPreview, type Policy } from '@/api/client'
 import { queries } from '@/api/queries'
 import { Sheet } from '@/components/Sheet'
 import { useToast } from '@/components/toast'
+import { units } from '@/features/session/model'
 import { estimate } from '@/lib/estimate'
 import { formatRough } from '@/lib/format'
 
@@ -91,6 +92,7 @@ function SubscribeForm({
   const [backfill, setBackfill] = useState(Math.min(DEFAULT_BACKFILL, count))
   const [none, setNone] = useState(count === 0)
   const [policy, setPolicy] = useState<Policy>('auto')
+  const session = useQuery(queries.session())
   const subscribe = useMutation({
     mutationFn: api.subscribe,
     onSuccess: async (feed) => {
@@ -121,7 +123,8 @@ function SubscribeForm({
   }
 
   const n = none ? 0 : backfill
-  const est = estimate(preview.durations.slice(0, n))
+  const measured = session.data?.estimate
+  const est = estimate(preview.durations.slice(0, n), measured?.real_time_factor, measured?.rate)
 
   return (
     <form
@@ -156,7 +159,7 @@ function SubscribeForm({
         <p className="hint" aria-live="polite">
           {n === 0
             ? 'Nothing is transcribed until a new episode comes out.'
-            : `About ${formatRough(est.audioSeconds)} of audio, roughly ${formatRough(est.gpuSeconds)} on the GPU.`}
+            : `About ${formatRough(est.audioSeconds)} of audio, roughly ${formatRough(est.gpuSeconds)} on the GPU and ${units(est.units, 'compute unit')}.`}
           {n > 0 && est.unknown > 0 && ` (${est.unknown} of them don't list a length.)`}
         </p>
       </fieldset>
