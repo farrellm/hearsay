@@ -153,6 +153,35 @@ interface TranscriptInfo {
   language: string | null
   word_count: number | null
   created_at: string
+  speakers: Speaker[]
+}
+
+/** A transcript's speaker: its label from diarization, and a name if it has one. */
+export interface Speaker {
+  /** "S0", "S1", … */
+  label: string
+  name: string | null
+  /** The name is the show's default, not confirmed (docs/ui.md principle 5). */
+  guessed: boolean
+}
+
+/** A transcript as the worker wrote it (design.md §5.1). Times are seconds. */
+export interface Transcript {
+  language: string
+  duration_s: number
+  speakers: string[]
+  segments: Segment[]
+}
+
+interface Segment {
+  i: number
+  start: number
+  end: number
+  /** Absent when the show isn't diarized. */
+  speaker?: string | null
+  text: string
+  /** Word timings; empty for a transcript without them. Each `w` is stripped of spaces. */
+  words?: { w: string; s: number; e: number; p?: number }[]
 }
 
 interface TranscribeProgress {
@@ -227,6 +256,7 @@ export const api = {
   process: (episodeId: number, now = false) =>
     request<undefined>('POST', `/episodes/${episodeId}/process`, { now }),
   episode: (id: number) => request<EpisodeDetail>('GET', `/episodes/${id}`),
+  transcript: (id: number) => request<Transcript>('GET', `/episodes/${id}/transcript`),
   savePlayback: (id: number, body: PlaybackUpdate) =>
     request<undefined>('PUT', `/playback/${id}`, body),
   queue: () => request<QueueItem[]>('GET', '/queue'),

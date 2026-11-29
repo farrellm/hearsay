@@ -1,0 +1,241 @@
+/* The transcript (docs/ui.md §4.1): rows with a 52 px gutter, and the marker for now. */
+
+.transcript {
+  border-top: 1px solid var(--rule);
+  margin-top: 16px;
+}
+
+.transcript-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 16px 0 8px;
+}
+
+.transcript-head h3 {
+  font-family: var(--serif);
+  font-size: var(--t-lg);
+  line-height: var(--t-lg-lh);
+  font-weight: 600;
+}
+
+.transcript-list {
+  position: relative;
+  margin: 0 calc(-1 * var(--gutter));
+}
+
+.seg-slot {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+}
+
+.seg {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 34em);
+  /* The time lines up with the row's first line, the speaker's name or the text. */
+  align-items: baseline;
+  padding: 2px var(--gutter);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.seg.turn {
+  padding-top: 14px;
+}
+
+/* A finger's hold on a word plays from it, so on touch screens it doesn't select text or
+   open iOS's callout. With a mouse, text selects as usual. */
+@media (pointer: coarse) {
+  .transcript-list {
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
+}
+
+.seg-gutter {
+  align-self: stretch;
+}
+
+.seg-body {
+  display: grid;
+}
+
+.speaker {
+  justify-self: start;
+  color: var(--graphite);
+  font-size: var(--t-sm);
+  line-height: var(--t-sm-lh);
+  font-weight: 700;
+}
+
+/* Machine guesses look like guesses (principle 5). */
+.speaker.guessed {
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+
+.seg-text {
+  position: relative;
+  font-family: var(--serif);
+  font-size: var(--t-body);
+  line-height: var(--t-body-lh);
+  overflow-wrap: anywhere;
+}
+
+/* Yellow means now: a 3 px bar in the gutter beside the segment being heard. Its position
+   and aria-current carry it too, not the color alone. */
+.seg.now .seg-text::before,
+.seg.linked .seg-text::before {
+  content: '';
+  position: absolute;
+  inset: 4px auto 4px calc(-52px - var(--gutter) + 4px);
+  width: 3px;
+  background: var(--marker);
+}
+
+/* The line a link points at, before it plays: pen, never the marker. */
+.seg.linked:not(.now) .seg-text::before {
+  background: var(--pen);
+}
+
+/* The word being heard: the marker sweeps onto it from the left, with a 2 px overhang, like
+   a highlighter stroke. */
+.w {
+  margin: 0 -2px;
+  padding: 0 2px;
+  border-radius: 2px;
+  background: linear-gradient(to right, var(--marker) 50%, transparent 50%) right / 200% 100%
+    no-repeat;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+.w.now {
+  background-position: left;
+  color: var(--ink-on-marker);
+  transition: background-position 60ms linear;
+}
+
+/* A held word flashes, to say playback moved there. */
+.w.flash {
+  animation: word-flash 0.6s ease-out;
+}
+
+@keyframes word-flash {
+  from {
+    box-shadow: 0 0 0 4px var(--marker);
+  }
+  to {
+    box-shadow: 0 0 0 4px transparent;
+  }
+}
+
+/* Find matches: pen underline, and the current one outlined. Never the marker. */
+.find {
+  text-decoration: underline 2px var(--pen);
+  text-underline-offset: 4px;
+}
+
+.find.current {
+  outline: 2px solid var(--pen);
+  outline-offset: 1px;
+  border-radius: 2px;
+}
+
+@media (hover: hover) {
+  .seg:hover {
+    background: var(--rule);
+  }
+}
+
+.play-from {
+  margin: 4px 0 8px calc(52px + var(--gutter));
+}
+
+/* Above the player's controls, when you've scrolled away from now. */
+.back-to-now {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--dock-h, 160px) + 12px);
+  z-index: 3;
+  min-height: 44px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--ink);
+  color: var(--paper);
+  font-size: var(--t-sm);
+  font-weight: 700;
+  box-shadow: var(--float-shadow);
+  transform: translateX(-50%);
+  animation: back-to-now-in 0.2s ease-out;
+  cursor: pointer;
+}
+
+@keyframes back-to-now-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 12px);
+  }
+}
+
+.find-bar {
+  position: sticky;
+  top: var(--header-h, 56px);
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0 calc(-1 * var(--gutter));
+  padding: 8px var(--gutter);
+  background: var(--paper);
+  border-bottom: 1px solid var(--rule);
+}
+
+.find-bar .text-field {
+  min-width: 6em;
+}
+
+.find-bar .control svg {
+  width: 22px;
+  height: 22px;
+}
+
+.find-bar .control:disabled {
+  color: var(--graphite);
+  opacity: 0.5;
+}
+
+.find-status {
+  flex: none;
+  color: var(--graphite);
+  font-size: var(--t-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.segment-quote {
+  margin: 0 0 16px;
+  font-family: var(--serif);
+  font-size: var(--t-body);
+  line-height: var(--t-body-lh);
+}
+
+.sheet-actions {
+  display: grid;
+  gap: 8px;
+  padding-bottom: 8px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .w.now {
+    transition: none;
+  }
+
+  .back-to-now {
+    animation: none;
+  }
+}

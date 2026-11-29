@@ -256,6 +256,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       load,
       seek,
       next,
+      now: position,
       toggle: () => {
         const audio = audioRef.current
         if (!audio) return

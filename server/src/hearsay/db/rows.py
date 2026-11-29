@@ -201,6 +201,14 @@ class NewTranscript(TypedDict):
     word_count: int
 
 
+class SpeakerRow(TypedDict):
+    """A transcript's speaker: its diarization label, and the name given to it, if any."""
+
+    label: str  # "S0", "S1", …
+    name: str | None
+    guessed: bool  # a default from the show, not confirmed by you
+
+
 class SegmentFields(TypedDict):
     i: int
     start: float

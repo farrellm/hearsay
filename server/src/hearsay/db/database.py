@@ -29,6 +29,7 @@ from hearsay.db.rows import (
     SegmentFields,
     SessionRow,
     SessionUpdate,
+    SpeakerRow,
     TaskRow,
     TranscriptRow,
 )
@@ -538,6 +539,17 @@ class Database:
             [transcript_id],
         )
         return _rows(rows, SegmentFields)
+
+    def speakers(self, transcript_id: int) -> list[SpeakerRow]:
+        """The transcript's speakers, in label order (S0, S1, …, S10)."""
+        rows = self.conn.execute(
+            "SELECT label, name, guessed FROM speakers WHERE transcript_id = ?"
+            " ORDER BY length(label), label",
+            [transcript_id],
+        )
+        return [
+            SpeakerRow(label=r["label"], name=r["name"], guessed=bool(r["guessed"])) for r in rows
+        ]
 
     # -- images ----------------------------------------------------------------------------
 

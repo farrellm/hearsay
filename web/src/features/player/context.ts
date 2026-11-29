@@ -25,6 +25,9 @@ export interface LoadOptions {
 }
 
 export interface Player extends PlayerState {
+  /** Seconds into the episode right now: finer than `time`, which follows the element's
+   * `timeupdate` (about 4 a second). For the transcript's marker. */
+  now: () => number
   load: (episode: EpisodeDetail, options?: LoadOptions) => void
   toggle: () => void
   seek: (seconds: number) => void

@@ -9,6 +9,8 @@ import { installMediaStubs } from './media'
 beforeEach(() => {
   installMediaStubs()
   installPointerStubs()
+  // jsdom doesn't scroll; the transcript's follow-along calls this.
+  vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined)
 })
 
 afterEach(() => {

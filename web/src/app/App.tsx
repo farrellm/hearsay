@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { queries } from '@/api/queries'
 import { ToastProvider } from '@/components/Toast'
@@ -12,6 +12,7 @@ import { EpisodeScreen } from '@/features/player/EpisodeScreen'
 import { MiniPlayer } from '@/features/player/MiniPlayer'
 import { PlayerProvider } from '@/features/player/PlayerProvider'
 import { UpNextScreen } from '@/features/upnext/UpNextScreen'
+import { useHeightVar } from '@/hooks/useHeightVar'
 
 import { episodeFromUrl, type EpisodeRoute, episodeUrl } from './route'
 import { type Tab, TABS } from './tabs'
@@ -40,10 +41,14 @@ function Shell() {
   const toShows = () => setLibrary({ kind: 'shows' })
   const nested = tab === 'Library' && library.kind !== 'shows'
   const playerOpen = episode !== null && player.episode?.id === episode.id
+  const headerRef = useRef<HTMLElement>(null)
+  const dockRef = useRef<HTMLDivElement>(null)
+  useHeightVar(headerRef, '--header-h')
+  useHeightVar(dockRef, '--dock-h')
 
   return (
     <div className="app">
-      <header className="app-header">
+      <header ref={headerRef} className="app-header">
         {episode ? (
           <button type="button" className="back" onClick={closeEpisode}>
             ‹ {nested || tab !== 'Library' ? 'Back' : 'Library'}
@@ -87,7 +92,7 @@ function Shell() {
           <Screen tab={tab} onOpenEpisode={openEpisode} />
         )}
       </main>
-      <div className="dock">
+      <div ref={dockRef} className="dock">
         {playerOpen ? <Controls /> : <MiniPlayer onOpen={openEpisode} />}
         <nav className="tab-bar" aria-label="Tabs">
           {TABS.map((t) => (

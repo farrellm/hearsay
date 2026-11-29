@@ -41,6 +41,7 @@ async def get_episode(episode_id: int, svc: Svc) -> dict[str, Any]:
             "language": transcript["language"],
             "word_count": transcript["word_count"],
             "created_at": transcript["created_at"],
+            "speakers": svc.db.speakers(transcript["id"]),
         },
         # A transcription in flight: uploading, queued on the worker, or running.
         "progress": None if progress is None else asdict(progress),

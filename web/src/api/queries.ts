@@ -33,5 +33,13 @@ export const queries = {
           : false
       },
     }),
+  /** The current transcript. It never changes (a new one is a new `version`), and it's keyed
+   * apart from the episode, so refreshing the episode doesn't download it again. */
+  transcript: (id: number, version: number) =>
+    queryOptions({
+      queryKey: ['transcripts', id, version],
+      queryFn: () => api.transcript(id),
+      staleTime: Infinity,
+    }),
   queue: () => queryOptions({ queryKey: ['queue'], queryFn: api.queue }),
 }

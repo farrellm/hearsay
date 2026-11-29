@@ -4,6 +4,7 @@ import type {
   FeedDetail,
   FeedSummary,
   QueueItem,
+  Transcript,
 } from '@/api/client'
 
 export const GRIDLOCK: FeedSummary = {
@@ -107,4 +108,51 @@ export function queueItem(id: number, changes: Partial<QueueItem> = {}): QueueIt
     finished: false,
     ...changes,
   }
+}
+
+/** Episode `id`, transcribed: Dana and Marcus (a guess) on storage. */
+export function transcribedDetail(id: number, changes: Partial<EpisodeDetail> = {}): EpisodeDetail {
+  return episodeDetail(id, {
+    state: 'transcribed',
+    stage: 'transcribe',
+    task: 'done',
+    transcript: {
+      version: 1,
+      language: 'en',
+      word_count: 30,
+      created_at: '2026-11-29T10:00:00+00:00',
+      speakers: [
+        { label: 'S0', name: 'Dana', guessed: false },
+        { label: 'S1', name: 'Marcus', guessed: true },
+      ],
+    },
+    ...changes,
+  })
+}
+
+/** Word timings for `text`, spoken from `start`, `step` seconds a word. */
+function timed(text: string, start: number, step = 0.4) {
+  return text.split(' ').map((w, k) => ({
+    w,
+    s: start + k * step,
+    e: start + k * step + step * 0.75,
+    p: 0.98,
+  }))
+}
+
+const LINES: [number, string, string][] = [
+  [2.0, 'S0', 'So the question is whether the grid can take it.'],
+  [9.0, 'S1', "It can't, not without storage."],
+  [12.5, 'S1', "That's the part nobody budgets for."],
+  [65.0, 'S0', 'Right, and the storage gets cheaper every year.'],
+]
+
+export const TRANSCRIPT: Transcript = {
+  language: 'en',
+  duration_s: 4320,
+  speakers: ['S0', 'S1'],
+  segments: LINES.map(([start, speaker, text], i) => {
+    const words = timed(text, start)
+    return { i, start, end: (words.at(-1)?.e ?? start) + 0.1, speaker, text, words }
+  }),
 }

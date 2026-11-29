@@ -198,7 +198,8 @@ mentions, each collapsed to one line with a count ("4 books mentioned").
 - **Gestures.** Tap a segment: play from its start. Long-press a word: play from that word,
   with a light marker flash on the word to confirm. Long-press a segment's timestamp: the
   segment actions sheet (Copy text, Copy link to this moment, Share).
-- Find in transcript is in the `⋯` menu. Matches get a 2 px `--pen` underline and the
+- **Find in transcript** is a button above the transcript; its bar stays under the header
+  while you step through the matches. Matches get a 2 px `--pen` underline and the
   current match a `--pen` outline, so they never look like the marker.
 
 **Controls.** Docked at the bottom. Back 15 s, play/pause, forward 30 s, speed, sleep timer.

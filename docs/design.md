@@ -12,7 +12,10 @@ M2.2 (one episode, end to end) is done: on a scratch server, Transcribe now on a
 prepared it, started a T4 (`new` to healthy worker in 71 s, install included), transcribed it
 in 3 min with cold model loads (338 segments, 5 speakers), stored the transcript and stopped
 the VM after the idle grace, with no manual steps. Until M2.4, only Transcribe now starts a
-session; other episodes are prepared and wait.
+session; other episodes are prepared and wait. M2.3 (transcript view) is built: on a scratch
+server with a real 68 min transcript, a cold-start link (`/e/<id>?t=600`) loaded the episode
+paused at 10:00 with that line a third of the way down. The rest of its check (the word
+highlight tracking the speech at 1× and 2×) needs the phone, once deployed.
 
 ## 1. Overview
 

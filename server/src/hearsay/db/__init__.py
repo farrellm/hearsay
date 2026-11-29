@@ -16,6 +16,7 @@ from hearsay.db.rows import (
     SessionRow,
     SessionState,
     SessionUpdate,
+    SpeakerRow,
     TaskRow,
     TranscriptRow,
 )
@@ -38,6 +39,7 @@ __all__ = [
     "SessionRow",
     "SessionState",
     "SessionUpdate",
+    "SpeakerRow",
     "TaskRow",
     "TranscriptRow",
     "now",

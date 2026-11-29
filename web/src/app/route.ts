@@ -19,3 +19,9 @@ export function episodeFromUrl(location: {
 export function episodeUrl(id: number): string {
   return `/e/${id}`
 }
+
+/** A link to a moment of an episode, to a tenth of a second (never after the moment). */
+export function momentUrl(id: number, seconds: number): string {
+  const t = Math.max(0, Math.floor(seconds * 10) / 10)
+  return `${episodeUrl(id)}?t=${t}`
+}

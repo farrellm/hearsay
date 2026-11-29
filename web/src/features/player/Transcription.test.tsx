@@ -3,7 +3,13 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 
 import type { EpisodeDetail } from '@/api/client'
-import { episodeDetail, episodeSummary, GRIDLOCK, gridlockDetail } from '@/test/fixtures'
+import {
+  episodeDetail,
+  episodeSummary,
+  GRIDLOCK,
+  gridlockDetail,
+  transcribedDetail,
+} from '@/test/fixtures'
 import { mockApi, sentJson } from '@/test/mockApi'
 import { renderApp } from '@/test/render'
 
@@ -103,23 +109,15 @@ describe('Transcription on the episode screen', () => {
     ).toBeInTheDocument()
   })
 
-  it('marks a transcribed episode', async () => {
-    openEpisode(
-      episodeDetail(3, {
-        state: 'transcribed',
-        stage: 'transcribe',
-        task: 'done',
-        transcript: {
-          version: 1,
-          language: 'en',
-          word_count: 10512,
-          created_at: '2026-11-29T10:00:00+00:00',
-        },
-      }),
-    )
+  it('marks a transcribed episode, and says when its transcript fails to load', async () => {
+    // No transcript route here: the server answers 404.
+    openEpisode(transcribedDetail(3))
     expect(await screen.findByText(/✓ Transcribed/)).toBeInTheDocument()
-    expect(transcriptState().getByText(/Transcribed, 10,512 words/)).toBeInTheDocument()
-    expect(transcriptState().queryByRole('button')).toBeNull()
+    expect(
+      await transcriptState().findByText("Couldn't load the transcript: HTTP 404"),
+    ).toBeInTheDocument()
+    expect(transcriptState().getByRole('button', { name: 'Try again' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Transcribe now' })).toBeNull()
   })
 })
 

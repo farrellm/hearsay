@@ -414,6 +414,7 @@ async def test_episode_shows_its_transcript(client: TestClient) -> None:
     detail = client.get(f"/api/episodes/{ep}").json()
     assert detail["transcript"]["version"] == 1
     assert detail["transcript"]["word_count"] == 1
+    assert detail["transcript"]["speakers"] == [{"label": "S0", "name": None, "guessed": True}]
     resp = client.get(f"/api/episodes/{ep}/transcript")
     assert resp.status_code == 200
     assert resp.headers["content-encoding"] == "gzip"

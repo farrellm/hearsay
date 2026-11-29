@@ -6,6 +6,7 @@ import { type ReactNode, useEffect, useMemo, useRef } from 'react'
 import type { EpisodeDetail } from '@/api/client'
 import { queries } from '@/api/queries'
 import { Artwork } from '@/components/Artwork'
+import { Transcript } from '@/features/transcript/Transcript'
 import { formatClock, formatDate, formatDuration } from '@/lib/format'
 
 import { usePlayedChange, useQueueChange, useTranscribeNow } from './actions'
@@ -111,9 +112,18 @@ function Episode({ episode, at }: { episode: EpisodeDetail; at: number | undefin
         </section>
       )}
 
-      <TranscriptState episode={episode} />
-
       <ShowNotes html={episode.description} />
+
+      {episode.transcript !== null ? (
+        <Transcript
+          episode={episode}
+          version={episode.transcript.version}
+          speakers={episode.transcript.speakers}
+          at={at}
+        />
+      ) : (
+        <TranscriptState episode={episode} />
+      )}
     </article>
   )
 }
@@ -133,10 +143,8 @@ function Stage({ episode }: { episode: EpisodeDetail }) {
   )
 }
 
-/**
- * Where the transcript is (docs/ui.md §4.1, "Episode not yet transcribed"), with the next step
- * to take. The transcript itself is shown from M2.3.
- */
+/** Where an episode without a transcript is (docs/ui.md §4.1, "Episode not yet
+ * transcribed"), with the next step to take. */
 function TranscriptState({ episode }: { episode: EpisodeDetail }) {
   const transcribe = useTranscribeNow({ id: episode.id, feedId: episode.feed_id })
   const { stage, task, progress, session } = episode
@@ -152,15 +160,7 @@ function TranscriptState({ episode }: { episode: EpisodeDetail }) {
   )
   let body: ReactNode
 
-  if (episode.transcript !== null) {
-    const words = episode.transcript.word_count
-    body = (
-      <p>
-        Transcribed{words !== null && `, ${words.toLocaleString()} words`}. Reading along arrives in
-        the next update.
-      </p>
-    )
-  } else if (task === 'error') {
+  if (task === 'error') {
     body = (
       <>
         <p className="alert">{episode.error ?? 'Transcription failed.'}</p>
