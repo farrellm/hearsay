@@ -1,14 +1,14 @@
 import './player.css'
 
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useMemo, useRef } from 'react'
+import { type ReactNode, useEffect, useMemo, useRef } from 'react'
 
 import type { EpisodeDetail } from '@/api/client'
 import { queries } from '@/api/queries'
 import { Artwork } from '@/components/Artwork'
 import { formatClock, formatDate, formatDuration } from '@/lib/format'
 
-import { usePlayedChange, useQueueChange } from './actions'
+import { usePlayedChange, useQueueChange, useTranscribeNow } from './actions'
 import { usePlayer } from './context'
 
 /**
@@ -111,23 +111,130 @@ function Episode({ episode, at }: { episode: EpisodeDetail; at: number | undefin
         </section>
       )}
 
-      <section className="transcript-state">
-        <p>No transcript yet. Transcripts arrive with transcription, in a later update.</p>
-      </section>
+      <TranscriptState episode={episode} />
 
       <ShowNotes html={episode.description} />
     </article>
   )
 }
 
-/** Where the episode's audio is: stored here, on its way, or streamed from the show. */
+/** The stage pills (docs/ui.md §4.1): what's done so far, or where the audio plays from. */
 function Stage({ episode }: { episode: EpisodeDetail }) {
-  if (episode.downloaded) return <>Downloaded</>
-  if (episode.task === 'running') return <>Downloading</>
-  if (episode.task === 'pending') return <>Queued for download</>
-  if (episode.task === 'error' && episode.error)
-    return <span className="alert">{episode.error}</span>
-  return <>Plays from the show's site</>
+  if (!episode.downloaded) {
+    if (episode.stage === 'download' && episode.task === 'running') return <>Downloading</>
+    if (episode.stage === 'download' && episode.task === 'pending') return <>Queued for download</>
+    return <>Plays from the show's site</>
+  }
+  return (
+    <>
+      ✓ Downloaded
+      {episode.transcript !== null && <>{'\u2003'}✓ Transcribed</>}
+    </>
+  )
+}
+
+/**
+ * Where the transcript is (docs/ui.md §4.1, "Episode not yet transcribed"), with the next step
+ * to take. The transcript itself is shown from M2.3.
+ */
+function TranscriptState({ episode }: { episode: EpisodeDetail }) {
+  const transcribe = useTranscribeNow({ id: episode.id, feedId: episode.feed_id })
+  const { stage, task, progress, session } = episode
+  const now = (
+    <button
+      type="button"
+      className="btn"
+      disabled={transcribe.isPending}
+      onClick={() => transcribe.mutate()}
+    >
+      Transcribe now
+    </button>
+  )
+  let body: ReactNode
+
+  if (episode.transcript !== null) {
+    const words = episode.transcript.word_count
+    body = (
+      <p>
+        Transcribed{words !== null && `, ${words.toLocaleString()} words`}. Reading along arrives in
+        the next update.
+      </p>
+    )
+  } else if (task === 'error') {
+    body = (
+      <>
+        <p className="alert">{episode.error ?? 'Transcription failed.'}</p>
+        <button
+          type="button"
+          className="btn"
+          disabled={transcribe.isPending}
+          onClick={() => transcribe.mutate()}
+        >
+          Try again
+        </button>
+      </>
+    )
+  } else if (progress !== null) {
+    const pct = Math.round(progress.progress * 100)
+    body =
+      progress.status === 'running' ? (
+        <>
+          <p>Transcribing, {pct}%</p>
+          <div
+            className="progress-line"
+            role="progressbar"
+            aria-label="Transcription"
+            aria-valuenow={pct}
+            aria-valuemin={0}
+            aria-valuemax={100}
+          >
+            <span style={{ width: `${pct}%` }} />
+          </div>
+        </>
+      ) : (
+        <p>{progress.status === 'uploading' ? 'Sending the audio' : 'Next in the session'}</p>
+      )
+  } else if (task === 'pending' || task === 'running') {
+    const doing =
+      stage === 'download'
+        ? task === 'running'
+          ? 'Downloading.'
+          : 'Waiting to download.'
+        : stage === 'prepare'
+          ? 'Preparing the audio.'
+          : null
+    if (!episode.now) {
+      body = (
+        <>
+          <p>{doing ?? 'Waiting for the next session.'}</p>
+          {now}
+        </>
+      )
+    } else if (session?.error) {
+      body = <p className="alert">{session.error}</p>
+    } else if (session && session.state !== 'ended') {
+      body = (
+        <p>
+          {doing ?? 'Starting a transcription session.'}
+          {doing === null && session.step && <span className="row-note"> {session.step}…</span>}
+        </p>
+      )
+    } else {
+      body = <p>{doing ?? 'Starting a transcription session.'}</p>
+    }
+  } else {
+    body = (
+      <>
+        <p>Not transcribed yet.</p>
+        {now}
+      </>
+    )
+  }
+  return (
+    <section className="transcript-state" aria-label="Transcript" aria-live="polite">
+      {body}
+    </section>
+  )
 }
 
 function QueueButton({ episode }: { episode: EpisodeDetail }) {

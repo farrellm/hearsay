@@ -8,6 +8,7 @@ from typing import Literal, TypedDict
 
 Policy = Literal["auto", "manual"]
 TaskStatus = Literal["pending", "running", "done", "error"]
+SessionState = Literal["starting", "ready", "stopping", "ended"]
 
 
 class PersonRow(TypedDict):
@@ -138,7 +139,8 @@ class EpisodeSummary(TypedDict):
     state: str
     error: str | None  # why its latest stage failed
     artwork: str | None
-    task: TaskStatus | None  # the download task's status, if it has been queued
+    stage: str | None  # the stage of its latest task (where it is in the pipeline)
+    task: TaskStatus | None  # that task's status; None if nothing was ever queued
     finished: bool
 
 
@@ -151,6 +153,60 @@ class TaskRow(TypedDict):
     attempts: int  # failed runs so far
     not_before: str | None  # a retry waits until then
     last_error: str | None
+    input_ref: str | None  # what a finished run worked on (design.md §7.2)
+
+
+class SessionRow(TypedDict):
+    id: int
+    gpu: str
+    state: SessionState
+    started_at: str
+    ready_at: str | None
+    ended_at: str | None
+    end_reason: str | None
+    error: str | None
+    unit_rate: float | None
+    audio_minutes_processed: float
+
+
+class SessionUpdate(TypedDict, total=False):
+    gpu: str
+    state: SessionState
+    ready_at: str | None
+    ended_at: str | None
+    end_reason: str | None
+    error: str | None
+
+
+class TranscriptRow(TypedDict):
+    """A stored transcript version (the words are in its file)."""
+
+    id: int
+    episode_id: int
+    version: int
+    engine: str  # JSON spec.Engine
+    language: str | None
+    path: str  # relative to the data directory
+    word_count: int | None
+    created_at: str
+    is_current: bool
+
+
+class NewTranscript(TypedDict):
+    episode_id: int
+    version: int
+    engine: str  # JSON spec.Engine
+    language: str | None
+    path: str
+    word_count: int
+
+
+class SegmentFields(TypedDict):
+    i: int
+    start: float
+    end: float
+    speaker: str | None
+    text: str
 
 
 class ImageRow(TypedDict):
@@ -181,7 +237,9 @@ class EpisodeDetail(TypedDict):
     artwork: str | None
     state: str
     error: str | None
-    task: TaskStatus | None  # the download task's status, if it has been queued
+    stage: str | None  # the stage of its latest task (where it is in the pipeline)
+    task: TaskStatus | None  # that task's status; None if nothing was ever queued
+    now: bool  # that task is queued for Transcribe now
     downloaded: bool  # the audio is stored here, not streamed from the show's host
     chapters_url: str | None
     chapters: str | None  # JSON [{start, title}]; None: not fetched yet

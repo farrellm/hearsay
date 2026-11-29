@@ -2,12 +2,16 @@
 
 import asyncio
 import json
+import logging
 from dataclasses import dataclass
 from pathlib import Path
 
 from hearsay.errors import HearsayError
 
+log = logging.getLogger(__name__)
+
 NOT_AUDIO = "The file isn't audio."
+UNDECODABLE = "the audio file couldn't be decoded."
 
 
 class MediaError(HearsayError):
@@ -80,3 +84,29 @@ async def probe_audio(path: Path) -> AudioInfo:
         format=str(fmt.get("format_name", "")),
         codec=str(audio[0].get("codec_name", "")),
     )
+
+
+# What the GPU gets (design.md §3 step 3): 16 kHz mono Opus at 32 kb/s, about 14 MB an hour.
+# ffmpeg's decode accounts for MP3 encoder delay and Opus pre-skip, so the prepared file keeps
+# the original's timeline (spikes.md §M0.3: under 0.1 ms over 3.7 h).
+PREPARE_ARGS = ("-vn", "-ac", "1", "-ar", "16000", "-c:a", "libopus", "-b:a", "32k", "-f", "ogg")
+PREPARE_TIMEOUT_S = 1800  # a 4 h episode takes a minute or two
+
+
+async def prepare_audio(source: Path, dest: Path) -> None:
+    """Transcode `source` for the GPU into `dest`, which appears only once it's complete."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_name(dest.name + ".tmp")
+    try:
+        await _run(
+            "ffmpeg", "-v", "error", "-nostdin", "-y", "-i", str(source), *PREPARE_ARGS, str(tmp),
+            timeout=PREPARE_TIMEOUT_S,
+        )  # fmt: skip
+    except _ExitError as e:
+        tmp.unlink(missing_ok=True)
+        log.warning("preparing %s failed: %s", source, e)
+        raise MediaError(UNDECODABLE) from None
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    tmp.replace(dest)

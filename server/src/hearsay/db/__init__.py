@@ -8,10 +8,16 @@ from hearsay.db.rows import (
     EpisodeSummary,
     FeedRow,
     FeedSummary,
+    NewTranscript,
     PlaybackRow,
     Policy,
     QueueItem,
+    SegmentFields,
+    SessionRow,
+    SessionState,
+    SessionUpdate,
     TaskRow,
+    TranscriptRow,
 )
 from hearsay.db.schema import SCHEMA_VERSION
 
@@ -24,9 +30,15 @@ __all__ = [
     "EpisodeSummary",
     "FeedRow",
     "FeedSummary",
+    "NewTranscript",
     "PlaybackRow",
     "Policy",
     "QueueItem",
+    "SegmentFields",
+    "SessionRow",
+    "SessionState",
+    "SessionUpdate",
     "TaskRow",
+    "TranscriptRow",
     "now",
 ]

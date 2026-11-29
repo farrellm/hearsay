@@ -22,10 +22,15 @@ from hearsay.db.rows import (
     FeedSummary,
     FeedUpdate,
     ImageRow,
+    NewTranscript,
     PlaybackRow,
     Policy,
     QueueItem,
+    SegmentFields,
+    SessionRow,
+    SessionUpdate,
     TaskRow,
+    TranscriptRow,
 )
 from hearsay.db.schema import migrate, schema_version
 
@@ -198,14 +203,15 @@ class Database:
             """
             SELECT e.id, e.title, e.published_at, e.duration_s, e.state, e.error,
                 coalesce(ei.sha256, fi.sha256) AS artwork,
-                (SELECT t.status FROM tasks t WHERE t.episode_id = e.id AND t.stage = 'download'
-                    ORDER BY t.id DESC LIMIT 1) AS task,
+                t.stage, t.status AS task,
                 coalesce(p.finished, 0) AS finished
             FROM episodes e
             JOIN feeds f ON f.id = e.feed_id
             LEFT JOIN images ei ON ei.url = e.image
             LEFT JOIN images fi ON fi.url = f.image
             LEFT JOIN playback p ON p.episode_id = e.id
+            LEFT JOIN tasks t ON t.id = (
+                SELECT max(id) FROM tasks WHERE episode_id = e.id)
             WHERE e.feed_id = ?
             ORDER BY e.published_at DESC, e.id DESC
             """,
@@ -225,14 +231,14 @@ class Database:
         )
         return [r[0] for r in rows]
 
-    def episode_detail(self, id_: int) -> EpisodeDetail | None:
+    def episode_detail(self, id_: int, now_priority: int) -> EpisodeDetail | None:
+        """`now_priority`: the priority of Transcribe now, for the `now` flag."""
         row = self.conn.execute(
             """
             SELECT e.id, e.feed_id, f.title AS feed_title, e.title, e.description, e.link,
                 e.published_at, e.duration_s, coalesce(ei.sha256, fi.sha256) AS artwork,
-                e.state, e.error,
-                (SELECT t.status FROM tasks t WHERE t.episode_id = e.id AND t.stage = 'download'
-                    ORDER BY t.id DESC LIMIT 1) AS task,
+                e.state, e.error, t.stage, t.status AS task,
+                coalesce(t.status = 'pending' AND t.priority >= ?, 0) AS now,
                 e.audio_path IS NOT NULL AS downloaded, e.chapters_url, e.chapters,
                 f.default_speed,
                 EXISTS (SELECT 1 FROM queue q WHERE q.episode_id = e.id) AS in_queue
@@ -240,14 +246,16 @@ class Database:
             JOIN feeds f ON f.id = e.feed_id
             LEFT JOIN images ei ON ei.url = e.image
             LEFT JOIN images fi ON fi.url = f.image
+            LEFT JOIN tasks t ON t.id = (SELECT max(id) FROM tasks WHERE episode_id = e.id)
             WHERE e.id = ?
             """,
-            [id_],
+            [now_priority, id_],
         ).fetchone()
         if row is None:
             return None
         detail = cast("EpisodeDetail", {**dict(row), "playback": self.playback(id_)})
         detail["downloaded"] = bool(detail["downloaded"])
+        detail["now"] = bool(detail["now"])
         detail["in_queue"] = bool(detail["in_queue"])
         return detail
 
@@ -318,14 +326,16 @@ class Database:
 
     # -- tasks -----------------------------------------------------------------------------
 
-    def enqueue(self, episode_id: int, stage: str, priority: int) -> bool:
-        """Queue a stage for an episode unless it already has that task, in any status; a
-        pending one is raised to `priority` if that is higher. Returns whether one was added."""
+    def enqueue(self, episode_id: int, stage: str, priority: int, *, again: bool = False) -> bool:
+        """Queue a stage for an episode unless it already has that task, in any status (with
+        `again`, unless it has one unfinished: a stage to run once more on new input). A pending
+        one is raised to `priority` if that is higher. Returns whether one was added."""
         ts = now()
+        existing = "status != 'done'" if again else "1"
         cur = self.conn.execute(
-            "INSERT INTO tasks (episode_id, stage, priority, created_at, updated_at)"
+            "INSERT INTO tasks (episode_id, stage, priority, created_at, updated_at)"  # noqa: S608
             " SELECT ?, ?, ?, ?, ? WHERE NOT EXISTS"
-            " (SELECT 1 FROM tasks WHERE episode_id = ? AND stage = ?)",
+            f" (SELECT 1 FROM tasks WHERE episode_id = ? AND stage = ? AND {existing})",
             [episode_id, stage, priority, ts, ts, episode_id, stage],
         )
         if cur.rowcount:
@@ -336,6 +346,47 @@ class Database:
             [priority, ts, episode_id, stage, priority],
         )
         return False
+
+    def raise_priority(self, episode_id: int, priority: int) -> None:
+        """Raise the episode's unfinished tasks to `priority`, so the stages they queue next
+        inherit it."""
+        self.conn.execute(
+            "UPDATE tasks SET priority = ?, updated_at = ? WHERE episode_id = ?"
+            " AND status IN ('pending', 'running') AND priority < ?",
+            [priority, now(), episode_id, priority],
+        )
+
+    def latest_task(self, episode_id: int) -> TaskRow | None:
+        """The episode's newest task: where it is in the pipeline."""
+        row = self.conn.execute(
+            f"SELECT {_TASK_COLS} FROM tasks WHERE episode_id = ? ORDER BY id DESC LIMIT 1",  # noqa: S608
+            [episode_id],
+        ).fetchone()
+        return None if row is None else cast("TaskRow", dict(row))
+
+    def release_task(self, id_: int) -> None:
+        """Put a running task back, as if it had never been claimed (its runner lost the
+        means to run it, through no fault of the episode's)."""
+        self.conn.execute(
+            "UPDATE tasks SET status = 'pending', updated_at = ?"
+            " WHERE id = ? AND status = 'running'",
+            [now(), id_],
+        )
+
+    def lower_priority(self, stage: str, from_: int, to: int) -> None:
+        """Move a stage's pending tasks at `from_` or above down to `to`."""
+        self.conn.execute(
+            "UPDATE tasks SET priority = ?, updated_at = ?"
+            " WHERE stage = ? AND status = 'pending' AND priority >= ?",
+            [to, now(), stage, from_],
+        )
+
+    def set_task_session(self, id_: int, session_id: int) -> None:
+        """The GPU session a task ran in."""
+        self.conn.execute("UPDATE tasks SET session_id = ? WHERE id = ?", [session_id, id_])
+
+    def delete_task(self, id_: int) -> None:
+        self.conn.execute("DELETE FROM tasks WHERE id = ?", [id_])
 
     def retry(self, episode_id: int, stage: str, priority: int) -> bool:
         """Queue a failed task again, from scratch. Returns whether there was one."""
@@ -361,21 +412,27 @@ class Database:
         )
         return cur.rowcount
 
-    def claim(self, stage: str, at: str) -> TaskRow | None:
+    def claim(self, stage: str, at: str, min_priority: int | None = None) -> TaskRow | None:
         """Mark the next runnable task of `stage` running and return it: highest priority, then
-        oldest, skipping retries whose `not_before` is after `at`."""
+        oldest, skipping retries whose `not_before` is after `at`, and tasks below
+        `min_priority`."""
         row = self.conn.execute(
             f"""
             UPDATE tasks SET status = 'running', updated_at = ?
-            WHERE id = (
-                SELECT id FROM tasks
-                WHERE stage = ? AND status = 'pending' AND (not_before IS NULL OR not_before <= ?)
-                ORDER BY priority DESC, created_at, id LIMIT 1)
+            WHERE id = ({_RUNNABLE} ORDER BY priority DESC, created_at, id LIMIT 1)
             RETURNING {_TASK_COLS}
             """,  # noqa: S608
-            [now(), stage, at],
+            [now(), stage, at, min_priority],
         ).fetchone()
         return None if row is None else cast("TaskRow", dict(row))
+
+    def has_runnable(self, stage: str, at: str, min_priority: int | None = None) -> bool:
+        """Whether `claim` would find a task now."""
+        row = self.conn.execute(
+            f"SELECT EXISTS ({_RUNNABLE})",
+            [stage, at, min_priority],
+        ).fetchone()
+        return bool(row[0])
 
     def next_retry_at(self, stage: str) -> str | None:
         row = self.conn.execute(
@@ -399,6 +456,89 @@ class Database:
             ["error" if retry_at is None else "pending", error, retry_at, now(), id_],
         )
 
+    # -- GPU sessions ----------------------------------------------------------------------
+
+    def create_session(self, gpu: str) -> int:
+        cur = self.conn.execute(
+            "INSERT INTO sessions (gpu, state, started_at) VALUES (?, 'starting', ?)", [gpu, now()]
+        )
+        assert cur.lastrowid is not None
+        return cur.lastrowid
+
+    def session(self, id_: int) -> SessionRow | None:
+        row = self.conn.execute("SELECT * FROM sessions WHERE id = ?", [id_]).fetchone()
+        return None if row is None else cast("SessionRow", dict(row))
+
+    def latest_session(self) -> SessionRow | None:
+        row = self.conn.execute("SELECT * FROM sessions ORDER BY id DESC LIMIT 1").fetchone()
+        return None if row is None else cast("SessionRow", dict(row))
+
+    def update_session(self, id_: int, **fields: Unpack[SessionUpdate]) -> None:
+        self._update("sessions", id_, fields)
+
+    def add_session_audio(self, id_: int, minutes: float) -> None:
+        self.conn.execute(
+            "UPDATE sessions SET audio_minutes_processed = audio_minutes_processed + ?"
+            " WHERE id = ?",
+            [minutes, id_],
+        )
+
+    # -- transcripts -----------------------------------------------------------------------
+
+    def next_transcript_version(self, episode_id: int) -> int:
+        row = self.conn.execute(
+            "SELECT coalesce(max(version), 0) + 1 FROM transcripts WHERE episode_id = ?",
+            [episode_id],
+        ).fetchone()
+        version: int = row[0]
+        return version
+
+    def add_transcript(
+        self, t: NewTranscript, segments: Iterable[SegmentFields], speakers: Iterable[str]
+    ) -> int:
+        """Store a new transcript version and make it the current one (design.md §5.1). Call
+        inside a transaction."""
+        self.conn.execute(
+            "UPDATE transcripts SET is_current = 0 WHERE episode_id = ? AND is_current",
+            [t["episode_id"]],
+        )
+        cur = self.conn.execute(
+            "INSERT INTO transcripts"
+            " (episode_id, version, engine, language, path, word_count, created_at, is_current)"
+            " VALUES (:episode_id, :version, :engine, :language, :path, :word_count, :at, 1)",
+            {**t, "at": now()},
+        )
+        assert cur.lastrowid is not None
+        id_ = cur.lastrowid
+        self.conn.executemany(
+            'INSERT INTO segments (transcript_id, i, start, "end", speaker, text)'
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            [(id_, s["i"], s["start"], s["end"], s["speaker"], s["text"]) for s in segments],
+        )
+        self.conn.executemany(
+            "INSERT INTO speakers (transcript_id, label) VALUES (?, ?)",
+            [(id_, label) for label in speakers],
+        )
+        return id_
+
+    def current_transcript(self, episode_id: int) -> TranscriptRow | None:
+        row = self.conn.execute(
+            "SELECT * FROM transcripts WHERE episode_id = ? AND is_current", [episode_id]
+        ).fetchone()
+        if row is None:
+            return None
+        transcript = cast("TranscriptRow", dict(row))
+        transcript["is_current"] = bool(transcript["is_current"])
+        return transcript
+
+    def segments(self, transcript_id: int) -> list[SegmentFields]:
+        rows = self.conn.execute(
+            'SELECT i, start, "end", speaker, text FROM segments WHERE transcript_id = ?'
+            " ORDER BY i",
+            [transcript_id],
+        )
+        return _rows(rows, SegmentFields)
+
     # -- images ----------------------------------------------------------------------------
 
     def image(self, url: str) -> ImageRow | None:
@@ -414,7 +554,12 @@ class Database:
         )
 
 
-_TASK_COLS = "id, episode_id, stage, status, priority, attempts, not_before, last_error"
+_TASK_COLS = "id, episode_id, stage, status, priority, attempts, not_before, last_error, input_ref"
+# Pending tasks of a stage (?1) that may run at a time (?2), from a priority (?3, NULL: any).
+_RUNNABLE = (
+    "SELECT id FROM tasks WHERE stage = ? AND status = 'pending'"
+    " AND (not_before IS NULL OR not_before <= ?) AND priority >= coalesce(?, priority)"
+)
 
 
 def _rows[T](rows: Iterable[sqlite3.Row], kind: type[T]) -> list[T]:

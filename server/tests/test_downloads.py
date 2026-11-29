@@ -37,7 +37,8 @@ def add_episode(
 
 def task(s: Services, episode_id: int) -> dict[str, object]:
     row = s.db.conn.execute(
-        "SELECT status, attempts, not_before, last_error FROM tasks WHERE episode_id = ?",
+        "SELECT status, attempts, not_before, last_error FROM tasks"
+        " WHERE episode_id = ? AND stage = 'download'",
         [episode_id],
     ).fetchone()
     return dict(row)
@@ -72,9 +73,10 @@ async def test_download_is_stored_by_hash_and_probed(
     assert s.audio.path(episode["audio_path"]).read_bytes() == mp3
     assert list(s.audio.partials.iterdir()) == []
     assert task(s, ep)["status"] == "done"
-    # The show's page marks it downloaded.
+    # The show's page marks it downloaded, and on its way to the GPU.
     [summary] = client.get(f"/api/feeds/{episode['feed_id']}").json()["episodes"]
-    assert (summary["state"], summary["task"], summary["error"]) == ("downloaded", "done", None)
+    assert (summary["state"], summary["error"]) == ("downloaded", None)
+    assert (summary["stage"], summary["task"]) == ("prepare", "pending")
 
 
 async def test_aac_is_stored_as_m4a(client: TestClient, web: FakeWeb, m4a: bytes) -> None:
@@ -190,7 +192,10 @@ async def test_two_downloads_at_once_by_priority(
     for route in routes.values():
         route.release.set()
     await wait_for(
-        lambda: {r[0] for r in s.db.conn.execute("SELECT status FROM tasks")} == {"done"}
+        lambda: (
+            {r[0] for r in s.db.conn.execute("SELECT status FROM tasks WHERE stage = 'download'")}
+            == {"done"}
+        )
     )
     runner.cancel()
     # Same bytes, one file.

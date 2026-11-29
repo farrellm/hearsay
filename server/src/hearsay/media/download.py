@@ -62,7 +62,8 @@ def audio_format(codec: str, container: str) -> tuple[str, str]:
 
 
 class AudioStore:
-    """`audio/ab/abcdef….mp3`: originals named by the sha256 of their bytes."""
+    """`audio/ab/abcdef….mp3`: originals named by the sha256 of their bytes, and their
+    prepared copies."""
 
     def __init__(self, data_dir: Path) -> None:
         self.data_dir = data_dir
@@ -91,6 +92,11 @@ class AudioStore:
 
     def path(self, relative: str) -> Path:
         return self.data_dir / relative
+
+    def prepared(self, sha256: str) -> Path:
+        """`prepared/ab/abcdef….opus`: the original with this hash, transcoded for the GPU
+        (design.md §7.1); deleted once transcribed."""
+        return self.data_dir / "prepared" / sha256[:2] / f"{sha256}.opus"
 
     def remove(self, relative: str) -> None:
         (self.data_dir / relative).unlink(missing_ok=True)

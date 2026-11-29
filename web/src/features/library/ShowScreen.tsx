@@ -3,7 +3,7 @@ import './library.css'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 
-import { api, type EpisodeSummary, type Feed, type Policy } from '@/api/client'
+import { api, type EpisodeSummary, type Feed, type Policy, type Stage } from '@/api/client'
 import { queries } from '@/api/queries'
 import { Artwork } from '@/components/Artwork'
 import { Sheet } from '@/components/Sheet'
@@ -151,16 +151,23 @@ function EpisodeRow({
   )
 }
 
+const WORKING: Record<Stage, string> = {
+  download: 'Downloading',
+  prepare: 'Preparing',
+  transcribe: 'Transcribing',
+}
+
 /** One mark for where an episode is (docs/ui.md §4.2): nothing, hollow (downloaded), filled
  * (transcribed), or a ring (being worked on). A failure is the row's note and Try again. */
 function StateMark({ episode }: { episode: EpisodeSummary }) {
-  const { state, task } = episode
+  const { state, stage, task } = episode
   let kind: string | null = null
   let label = ''
   if (['transcribed', 'indexed', 'extracted'].includes(state))
     [kind, label] = ['done', 'Transcribed']
-  else if (task === 'running') [kind, label] = ['working', 'Downloading']
-  else if (task === 'pending') [kind, label] = ['working', 'Queued']
+  else if (task === 'running') [kind, label] = ['working', WORKING[stage ?? 'download']]
+  else if (task === 'pending')
+    [kind, label] = ['working', stage === 'transcribe' ? 'Waiting' : 'Queued']
   else if (state !== 'discovered') [kind, label] = ['downloaded', 'Downloaded']
   if (kind === null) return null
   return <span className={`state-mark ${kind}`} role="img" aria-label={label} title={label} />

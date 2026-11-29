@@ -21,7 +21,7 @@ from hearsay.feeds.fetch import Fetched, check_url, fetch_feed
 from hearsay.feeds.opml import Outline, export_opml, parse_opml
 from hearsay.feeds.parser import FeedError, ParsedEpisode, ParsedFeed, parse_feed
 from hearsay.media.images import ImageCache
-from hearsay.tasks import DOWNLOAD, Priority
+from hearsay.tasks import DOWNLOAD, Priority, process
 
 log = logging.getLogger(__name__)
 
@@ -71,7 +71,7 @@ class Feeds:
         self.db = db
         self.http = http
         self.images = images
-        self.queued = queued  # called after downloads were queued
+        self.queued = queued  # called after work was queued
         self.rng = rng or random.Random()  # noqa: S311 (jitter, not secrets)
         self._wake = asyncio.Event()
         self._locks: dict[int, asyncio.Lock] = {}
@@ -150,14 +150,8 @@ class Feeds:
         return export_opml([Outline(f["url"], f["title"]) for f in self.db.feeds()])
 
     def process(self, episode_id: int, *, now: bool = False) -> None:
-        """Queue an episode you picked (design.md §10 `process`). A download that failed for
-        good is tried again from scratch."""
-        priority = Priority.NOW if now else Priority.NEW
-        with self.db.transaction():
-            if not self.db.enqueue(episode_id, DOWNLOAD, priority) and self.db.retry(
-                episode_id, DOWNLOAD, priority
-            ):
-                self.db.update_episode(episode_id, error=None)
+        """Queue an episode you picked for transcription (design.md §10 `process`)."""
+        process(self.db, episode_id, Priority.NOW if now else Priority.NEW)
         self.queued()
 
     # -- polling ---------------------------------------------------------------------------

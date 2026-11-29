@@ -20,7 +20,8 @@ export const GRIDLOCK: FeedSummary = {
   newest_published_at: '2026-10-28T14:00:00+00:00',
 }
 
-function episode(id: number, changes: Partial<EpisodeSummary> = {}): EpisodeSummary {
+/** An episode in a show's list. */
+export function episodeSummary(id: number, changes: Partial<EpisodeSummary> = {}): EpisodeSummary {
   return {
     id,
     title: `Episode ${id}`,
@@ -29,6 +30,7 @@ function episode(id: number, changes: Partial<EpisodeSummary> = {}): EpisodeSumm
     state: 'discovered',
     error: null,
     artwork: null,
+    stage: null,
     task: null,
     finished: false,
     ...changes,
@@ -53,9 +55,13 @@ export function gridlockDetail(changes: Partial<FeedDetail['feed']> = {}): FeedD
       ...changes,
     },
     episodes: [
-      episode(3, { title: 'The battery problem nobody budgets for', task: 'pending' }),
-      episode(2, { state: 'downloaded', finished: true }),
-      episode(1),
+      episodeSummary(3, {
+        title: 'The battery problem nobody budgets for',
+        stage: 'download',
+        task: 'pending',
+      }),
+      episodeSummary(2, { state: 'downloaded', finished: true }),
+      episodeSummary(1),
     ],
   }
 }
@@ -73,12 +79,17 @@ export function episodeDetail(id: number, changes: Partial<EpisodeDetail> = {}):
     artwork: null,
     state: 'downloaded',
     error: null,
+    stage: 'download',
     task: 'done',
+    now: false,
     downloaded: true,
     chapters: [],
     default_speed: null,
     playback: null,
     in_queue: false,
+    transcript: null,
+    progress: null,
+    session: null,
     ...changes,
   }
 }

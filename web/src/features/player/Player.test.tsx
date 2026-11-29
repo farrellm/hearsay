@@ -51,7 +51,7 @@ describe('Player', () => {
       await screen.findByRole('heading', { name: 'The battery problem nobody budgets for' }),
     ).toBeInTheDocument()
     expect(window.location.pathname).toBe('/e/3')
-    expect(screen.getByText('Downloaded')).toBeInTheDocument()
+    expect(screen.getByText('✓ Downloaded')).toBeInTheDocument()
     // Show notes are text, never the host's markup.
     expect(screen.getByText(/Dana and Marcus on storage\./)).toBeInTheDocument()
 

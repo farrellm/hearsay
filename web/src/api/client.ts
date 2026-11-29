@@ -47,6 +47,8 @@ export interface Health {
 
 export type Policy = 'auto' | 'manual'
 type TaskStatus = 'pending' | 'running' | 'done' | 'error'
+/** A pipeline stage (design.md §3); later phases add index and extract. */
+export type Stage = 'download' | 'prepare' | 'transcribe'
 
 /** A show in the Library list. */
 export interface FeedSummary {
@@ -87,6 +89,9 @@ export interface EpisodeSummary {
   /** Why its latest stage failed, e.g. "Download failed: …". */
   error: string | null
   artwork: string | null
+  /** The stage of its latest task: where it is in the pipeline. */
+  stage: Stage | null
+  /** That task's status; null if nothing was ever queued. */
   task: TaskStatus | null
   finished: boolean
 }
@@ -123,13 +128,46 @@ export interface EpisodeDetail {
   artwork: string | null
   state: string
   error: string | null
+  /** The stage of its latest task: where it is in the pipeline. */
+  stage: Stage | null
+  /** That task's status; null if nothing was ever queued. */
   task: TaskStatus | null
+  /** That task is queued for Transcribe now. */
+  now: boolean
   /** Stored on the server; otherwise it streams from the show's host. */
   downloaded: boolean
   chapters: Chapter[]
   default_speed: number | null
   playback: Playback | null
   in_queue: boolean
+  transcript: TranscriptInfo | null
+  /** A transcription in flight on the GPU. */
+  progress: TranscribeProgress | null
+  /** The transcription session, while one is up (or the last one's failure to start). */
+  session: SessionSummary | null
+}
+
+/** The current transcript version (the words come from `/transcript`). */
+interface TranscriptInfo {
+  version: number
+  language: string | null
+  word_count: number | null
+  created_at: string
+}
+
+interface TranscribeProgress {
+  status: 'uploading' | 'queued' | 'running'
+  stage: 'decode' | 'asr' | 'align' | 'diarize' | 'assemble' | null
+  /** 0–1, of the job's GPU work. */
+  progress: number
+}
+
+interface SessionSummary {
+  state: 'starting' | 'ready' | 'stopping' | 'ended'
+  /** What starting is doing: "Allocating a T4", "Installing the worker", … */
+  step: string | null
+  gpu: string | null
+  error: string | null
 }
 
 /** An episode in Up Next. */

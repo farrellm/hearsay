@@ -279,6 +279,11 @@ wheels = [
 ]
 
 [[package]]
+name = "colabkit"
+version = "0.1.0"
+source = { git = "https://github.com/farrellm/colabkit?tag=v0.1.0#5b2c26bfbfcb378d836beee6d42539292c8d16b1" }
+
+[[package]]
 name = "colorama"
 version = "0.4.6"
 source = { registry = "https://pypi.org/simple" }
@@ -622,6 +627,7 @@ name = "hearsay-server"
 version = "0.1.0"
 source = { editable = "server" }
 dependencies = [
+    { name = "colabkit" },
     { name = "defusedxml" },
     { name = "fastapi" },
     { name = "feedparser" },
@@ -634,6 +640,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "colabkit", git = "https://github.com/farrellm/colabkit?tag=v0.1.0" },
     { name = "defusedxml", specifier = ">=0.7.1" },
     { name = "fastapi", specifier = ">=0.141" },
     { name = "feedparser", specifier = ">=6.0.14" },

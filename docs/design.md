@@ -8,6 +8,11 @@ app, plus the M0.4 background-playback checks on the real app) is running. M2.1 
 done: ASGI tests pass with stub models, and on a hand-started T4 the real worker transcribed
 two queued episodes (26 min English, 54 min Spanish; 7 and 16 speakers) at 11.8× real time
 warm with diarization, in line with Phase 0's 12×. Install to healthy took 38 s on a fresh VM.
+M2.2 (one episode, end to end) is done: on a scratch server, Transcribe now on a 22 min episode
+prepared it, started a T4 (`new` to healthy worker in 71 s, install included), transcribed it
+in 3 min with cold model loads (338 segments, 5 speakers), stored the transcript and stopped
+the VM after the idle grace, with no manual steps. Until M2.4, only Transcribe now starts a
+session; other episodes are prepared and wait.
 
 ## 1. Overview
 
@@ -209,7 +214,8 @@ a job that is still queued, running or uncollected returns that job instead of a
   (`transcripts.engine`). Retranscribing with a new engine creates a new transcript version,
   and the newest successful version is the current one.
 
-**Transcript JSON** (written by the worker, stored compressed on the server):
+**Transcript JSON** (written by the worker, stored gzipped on the server and sent to the
+browser as it is, with `Content-Encoding: gzip`):
 
 ```json
 {
@@ -374,7 +380,7 @@ data/
   audio/ab/abcdef….mp3             originals, content-addressed by sha256
   audio/.partial/<episode_id>.part downloads in progress (+ .json: URL, validators, length)
   prepared/ab/abcdef….opus         16 kHz mono, for the GPU; deleted once transcribed
-  transcripts/<episode_id>/<ver>.json.zst
+  transcripts/<episode_id>/<ver>.json.gz
   images/<sha256>-{512,128}.webp
 ```
 

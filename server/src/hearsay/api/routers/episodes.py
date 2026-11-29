@@ -1,15 +1,19 @@
 """Episodes, their audio, playback positions and Up Next (design.md §10)."""
 
+import asyncio
 import json
+from dataclasses import asdict
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse, RedirectResponse, Response
 
 from hearsay.api.deps import Svc, episode_or_404
+from hearsay.api.routers.session import session_summary
 from hearsay.api.schemas import Playback, Process, Queue
 from hearsay.db import QueueItem
 from hearsay.feeds.chapters import fetch_chapters
+from hearsay.tasks import Priority
 
 router = APIRouter(tags=["episodes"])
 
@@ -17,7 +21,7 @@ router = APIRouter(tags=["episodes"])
 @router.get("/episodes/{episode_id}")
 async def get_episode(episode_id: int, svc: Svc) -> dict[str, Any]:
     """The episode, where playback is, and its chapters (fetched the first time it's opened)."""
-    detail = svc.db.episode_detail(episode_id)
+    detail = svc.db.episode_detail(episode_id, Priority.NOW)
     if detail is None:
         raise HTTPException(404, "Unknown episode")
     chapters = json.loads(detail["chapters"]) if detail["chapters"] is not None else None
@@ -25,12 +29,47 @@ async def get_episode(episode_id: int, svc: Svc) -> dict[str, Any]:
         chapters = await fetch_chapters(svc.http, detail["chapters_url"])
         if chapters is not None:
             svc.db.set_chapters(episode_id, chapters)
-    return {**detail, "chapters": chapters or []}
+    transcript = svc.db.current_transcript(episode_id)
+    progress = svc.transcriber.progress.get(episode_id)
+    return {
+        **detail,
+        "chapters": chapters or [],
+        "transcript": None
+        if transcript is None
+        else {
+            "version": transcript["version"],
+            "language": transcript["language"],
+            "word_count": transcript["word_count"],
+            "created_at": transcript["created_at"],
+        },
+        # A transcription in flight: uploading, queued on the worker, or running.
+        "progress": None if progress is None else asdict(progress),
+        "session": session_summary(svc),
+    }
+
+
+@router.get("/episodes/{episode_id}/transcript")
+async def get_transcript(episode_id: int, svc: Svc) -> Response:
+    """The current transcript (design.md §5.1 JSON), sent gzipped as it is stored."""
+    episode_or_404(svc, episode_id)
+    transcript = svc.db.current_transcript(episode_id)
+    if transcript is None:
+        raise HTTPException(404, "Not transcribed yet")
+    path = svc.transcripts.path(transcript["path"])
+    try:
+        data = await asyncio.to_thread(path.read_bytes)
+    except FileNotFoundError:
+        raise HTTPException(404, "The transcript file is missing") from None
+    return Response(
+        data,
+        media_type="application/json",
+        headers={"Content-Encoding": "gzip", "Cache-Control": "no-cache"},
+    )
 
 
 @router.post("/episodes/{episode_id}/process", status_code=204)
 async def process(episode_id: int, svc: Svc, body: Process | None = None) -> None:
-    """Queue the episode for download and transcription."""
+    """Queue the episode for transcription; with `now`, ahead of everything (Transcribe now)."""
     episode_or_404(svc, episode_id)
     svc.feeds.process(episode_id, now=body.now if body else False)
 

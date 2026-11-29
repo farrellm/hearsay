@@ -20,6 +20,18 @@ export const queries = {
           : false,
     }),
   episode: (id: number) =>
-    queryOptions({ queryKey: ['episodes', id], queryFn: () => api.episode(id) }),
+    queryOptions({
+      queryKey: ['episodes', id],
+      queryFn: () => api.episode(id),
+      // Until live events arrive (M2.4), follow its way through the pipeline by asking again
+      // while something is moving: a stage running, or Transcribe now on its way.
+      refetchInterval: (query) => {
+        const e = query.state.data
+        if (!e) return false
+        return e.task === 'running' || (e.task === 'pending' && e.now) || e.progress !== null
+          ? 3_000
+          : false
+      },
+    }),
   queue: () => queryOptions({ queryKey: ['queue'], queryFn: api.queue }),
 }

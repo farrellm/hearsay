@@ -41,3 +41,17 @@ export function usePlayedChange(episode: { id: number; feedId: number; durationS
     },
   })
 }
+
+/** Transcribe now: queue the episode ahead of everything, and start a session for it. */
+export function useTranscribeNow(episode: { id: number; feedId: number }) {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: () => api.process(episode.id, true),
+    onSuccess: async () => {
+      await Promise.all([
+        client.invalidateQueries(queries.episode(episode.id)),
+        client.invalidateQueries(queries.feed(episode.feedId)),
+      ])
+    },
+  })
+}

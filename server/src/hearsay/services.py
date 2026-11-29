@@ -2,17 +2,24 @@
 
 import asyncio
 import contextlib
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import httpx2
+from colabkit import SshTunnel, Tunnel
 
 from hearsay.config import Config
 from hearsay.db import Database
 from hearsay.feeds.fetch import http_client
 from hearsay.feeds.service import Feeds
+from hearsay.gpu.cli import Colab, ColabCli
+from hearsay.gpu.scheduler import Transcriber
+from hearsay.gpu.session import SessionManager
+from hearsay.gpu.worker_client import WorkerClient
 from hearsay.media.download import AudioStore
 from hearsay.media.images import ImageCache
-from hearsay.tasks import Downloads
+from hearsay.tasks import Downloads, Prepares
+from hearsay.transcripts import TranscriptStore
 
 
 @dataclass
@@ -24,13 +31,26 @@ class Services:
     feeds: Feeds
     audio: AudioStore
     downloads: Downloads
-    background: bool = True  # run the poller and the downloads (tests drive them themselves)
+    prepares: Prepares
+    transcripts: TranscriptStore
+    sessions: SessionManager
+    transcriber: Transcriber
+    # Run the poller, the stage runners and the GPU scheduler (tests drive them themselves).
+    background: bool = True
     _tasks: list[asyncio.Task[None]] = field(default_factory=list)
 
     async def start(self) -> None:
         if self.background:
-            self._tasks.append(asyncio.create_task(self.feeds.run()))
-            self._tasks.append(asyncio.create_task(self.downloads.run()))
+            await self.start_runners()
+
+    async def start_runners(self) -> None:
+        for runner in (
+            self.feeds.run,
+            self.downloads.run,
+            self.prepares.run,
+            self.transcriber.run,
+        ):
+            self._tasks.append(asyncio.create_task(runner()))
 
     async def stop(self) -> None:
         for task in self._tasks:
@@ -38,27 +58,66 @@ class Services:
             with contextlib.suppress(asyncio.CancelledError):
                 await task
         self._tasks.clear()
+        await self.sessions.aclose()
         await self.feeds.aclose()
         await self.http.aclose()
         self.db.close()
 
 
-def build_services(
-    config: Config, http: httpx2.AsyncClient | None = None, *, background: bool = True
+def build_services(  # noqa: PLR0913 - tests replace the outside world, piece by piece
+    config: Config,
+    http: httpx2.AsyncClient | None = None,
+    *,
+    background: bool = True,
+    colab: Colab | None = None,
+    tunnel_factory: Callable[[], Tunnel] | None = None,
+    worker_factory: Callable[[Tunnel], WorkerClient] | None = None,
 ) -> Services:
     config.data_dir.mkdir(parents=True, exist_ok=True)
     db = Database(config.db_path)
     http = http or http_client()
     images = ImageCache(db, config.data_dir / "images", http)
     audio = AudioStore(config.data_dir)
-    downloads = Downloads(db, http, audio)
+    transcripts = TranscriptStore(db, config.data_dir)
+    cli = colab or ColabCli(config.colab.binary, config.colab.session_name, config.colab.auth)
+
+    def ssh_tunnel() -> Tunnel:
+        return SshTunnel(
+            cli.proxy_command(str(config.ssh_key)),
+            config.ssh_key,
+            remote_port=config.colab.worker_port,
+            log_file=config.data_dir / "ssh.log",
+            name=config.colab.session_name,
+        )
+
+    def worker_client(tunnel: Tunnel) -> WorkerClient:
+        return WorkerClient(f"http://127.0.0.1:{tunnel.local_port}")
+
+    sessions = SessionManager(
+        config, db, cli, tunnel_factory or ssh_tunnel, worker_factory or worker_client
+    )
+    # Work queued anywhere in the pipeline wakes every runner; they're built after this.
+    wake: list[Callable[[], None]] = []
+
+    def queued() -> None:
+        for w in wake:
+            w()
+
+    downloads = Downloads(db, http, audio, queued)
+    prepares = Prepares(db, audio, queued)
+    transcriber = Transcriber(config, db, sessions, audio, transcripts, queued)
+    wake.extend([downloads.wake, prepares.wake, transcriber.wake])
     return Services(
         config=config,
         db=db,
         http=http,
         images=images,
-        feeds=Feeds(db, http, images, queued=downloads.wake),
+        feeds=Feeds(db, http, images, queued=queued),
         audio=audio,
         downloads=downloads,
+        prepares=prepares,
+        transcripts=transcripts,
+        sessions=sessions,
+        transcriber=transcriber,
         background=background,
     )

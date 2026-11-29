@@ -176,6 +176,24 @@ MIGRATIONS: tuple[str, ...] = (
     -- dynamic ad insertion, design.md §4).
     ALTER TABLE episodes ADD COLUMN audio_changes INTEGER NOT NULL DEFAULT 0;
     """,
+    # 4: M2.2 transcription: session states, and the episodes downloaded before the prepare
+    # stage existed queued for it (at most at new-episode priority, so none is pulled into
+    # a Transcribe-now session).
+    """
+    -- starting, ready, stopping, ended. `end_reason` says why it ended; `error` is set when a
+    -- failure ended it.
+    ALTER TABLE sessions ADD COLUMN state TEXT NOT NULL DEFAULT 'ended';
+    ALTER TABLE sessions ADD COLUMN error TEXT;
+
+    INSERT INTO tasks (episode_id, stage, priority, created_at, updated_at)
+    SELECT e.id, 'prepare', min(t.priority, 10),
+        strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now'), strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now')
+    FROM episodes e
+    JOIN tasks t ON t.episode_id = e.id AND t.stage = 'download' AND t.status = 'done'
+    WHERE e.audio_path IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM tasks p WHERE p.episode_id = e.id AND p.stage != 'download')
+        AND NOT EXISTS (SELECT 1 FROM transcripts r WHERE r.episode_id = e.id);
+    """,
 )
 
 SCHEMA_VERSION = len(MIGRATIONS)

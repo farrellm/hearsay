@@ -5,6 +5,7 @@ description = "Hearsay home server: feeds, downloads, player API, GPU scheduler,
 requires-python = ">=3.13,<3.14"
 dependencies = [
     "hearsay-worker",  # spec.py types the worker's output for both sides
+    "colabkit",
     "fastapi>=0.141",
     "pydantic>=2.11",
     "uvicorn[standard]>=0.54",
@@ -16,6 +17,8 @@ dependencies = [
 
 [tool.uv.sources]
 hearsay-worker = { workspace = true }
+# Pinned to a release tag; Renovate bumps the tag and uv.lock together (design.md §12).
+colabkit = { git = "https://github.com/farrellm/colabkit", tag = "v0.1.0" }
 
 [project.scripts]
 hearsay = "hearsay.cli:main"

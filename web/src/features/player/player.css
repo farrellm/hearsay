@@ -84,10 +84,33 @@
 }
 
 .transcript-state {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
   padding: 24px 0;
   border-top: 1px solid var(--rule);
   margin-top: 16px;
   color: var(--graphite);
+}
+
+/* A thin line under "Transcribing, 63%" (docs/ui.md §4.1). */
+.progress-line {
+  justify-self: stretch;
+  height: 2px;
+  background: var(--rule);
+}
+
+.progress-line span {
+  display: block;
+  height: 100%;
+  background: var(--pen);
+  transition: width 0.4s ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .progress-line span {
+    transition: none;
+  }
 }
 
 .show-notes {
