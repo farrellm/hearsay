@@ -90,6 +90,38 @@ describe('Transcription on the episode screen', () => {
     expect(await screen.findByText('Starting a transcription session.')).toBeInTheDocument()
   })
 
+  it('says when a failed stage will be tried again, and tries it now', async () => {
+    const fetchMock = openEpisode(
+      episodeDetail(3, {
+        stage: 'download',
+        task: 'pending',
+        last_error: 'HTTP 503 from cdn.example',
+        retry_at: new Date(Date.now() + 3_600_000).toISOString(),
+      }),
+      episodeDetail(3, { stage: 'download', task: 'pending', now: true }),
+    )
+    expect(
+      await screen.findByText('Download failed: HTTP 503 from cdn.example'),
+    ).toBeInTheDocument()
+    expect(transcriptState().getByText(/^Trying again at \d+:\d\d [ap]m\.$/)).toBeInTheDocument()
+    await userEvent.click(transcriptState().getByRole('button', { name: 'Try again' }))
+    expect(sentJson(fetchMock, 'POST /api/episodes/3/process')).toEqual({ now: true })
+    expect(await transcriptState().findByText('Waiting to download.')).toBeInTheDocument()
+  })
+
+  it('says a transcription that failed waits for the next session', async () => {
+    openEpisode(
+      episodeDetail(3, {
+        stage: 'transcribe',
+        task: 'pending',
+        last_error: 'Lost the worker',
+        retry_at: null, // due: it waits for a session
+      }),
+    )
+    expect(await screen.findByText('Transcription failed: Lost the worker')).toBeInTheDocument()
+    expect(transcriptState().getByText('Trying again in the next session.')).toBeInTheDocument()
+  })
+
   it('says when the session failed to start', async () => {
     openEpisode(
       episodeDetail(3, {

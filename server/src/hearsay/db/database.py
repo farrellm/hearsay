@@ -245,6 +245,9 @@ class Database:
                 e.published_at, e.duration_s, coalesce(ei.sha256, fi.sha256) AS artwork,
                 e.state, e.error, t.stage, t.status AS task,
                 coalesce(t.status = 'pending' AND t.priority >= ?, 0) AS now,
+                CASE WHEN t.status = 'pending' THEN t.last_error END AS last_error,
+                CASE WHEN t.status = 'pending' AND t.not_before > ? THEN t.not_before
+                END AS retry_at,
                 e.audio_path IS NOT NULL AS downloaded, e.chapters_url, e.chapters,
                 f.default_speed,
                 EXISTS (SELECT 1 FROM queue q WHERE q.episode_id = e.id) AS in_queue
@@ -255,7 +258,7 @@ class Database:
             LEFT JOIN tasks t ON t.id = (SELECT max(id) FROM tasks WHERE episode_id = e.id)
             WHERE e.id = ?
             """,
-            [now_priority, id_],
+            [now_priority, now(), id_],
         ).fetchone()
         if row is None:
             return None
@@ -379,6 +382,14 @@ class Database:
             [now(), id_],
         )
 
+    def due_now(self, id_: int) -> None:
+        """A pending task waiting out a retry's backoff runs at its next turn instead."""
+        self.conn.execute(
+            "UPDATE tasks SET not_before = NULL, updated_at = ?"
+            " WHERE id = ? AND status = 'pending' AND not_before IS NOT NULL",
+            [now(), id_],
+        )
+
     def lower_priority(self, stage: str, from_: int, to: int) -> None:
         """Move a stage's pending tasks at `from_` or above down to `to`."""
         self.conn.execute(
@@ -406,6 +417,25 @@ class Database:
 
     def task(self, id_: int) -> TaskRow | None:
         row = self.conn.execute(f"SELECT {_TASK_COLS} FROM tasks WHERE id = ?", [id_]).fetchone()  # noqa: S608
+        return None if row is None else cast("TaskRow", dict(row))
+
+    def open_task(self, episode_id: int, stage: str) -> TaskRow | None:
+        """The episode's unfinished task of `stage` (pending, running or failed), if any."""
+        row = self.conn.execute(
+            f"SELECT {_TASK_COLS} FROM tasks WHERE episode_id = ? AND stage = ?"  # noqa: S608
+            " AND status != 'done'",
+            [episode_id, stage],
+        ).fetchone()
+        return None if row is None else cast("TaskRow", dict(row))
+
+    def claim_task(self, id_: int) -> TaskRow | None:
+        """Mark this pending task running, whatever its turn (a job the worker already has).
+        None if it isn't pending."""
+        row = self.conn.execute(
+            f"UPDATE tasks SET status = 'running', updated_at = ?"  # noqa: S608
+            f" WHERE id = ? AND status = 'pending' RETURNING {_TASK_COLS}",
+            [now(), id_],
+        ).fetchone()
         return None if row is None else cast("TaskRow", dict(row))
 
     def reset_running(self, stage: str) -> int:

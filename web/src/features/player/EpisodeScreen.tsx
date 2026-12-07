@@ -6,6 +6,7 @@ import { type ReactNode, useEffect, useMemo, useRef } from 'react'
 import type { EpisodeDetail } from '@/api/client'
 import { queries } from '@/api/queries'
 import { Artwork } from '@/components/Artwork'
+import { formatWhen } from '@/features/session/model'
 import { Transcript } from '@/features/transcript/Transcript'
 import { formatClock, formatDate, formatDuration, formatRough } from '@/lib/format'
 
@@ -143,6 +144,13 @@ function Stage({ episode }: { episode: EpisodeDetail }) {
   )
 }
 
+/** What a stage's failure is called (as the server words a failure for good). */
+const FAILED: Record<NonNullable<EpisodeDetail['stage']>, string> = {
+  download: 'Download failed',
+  prepare: "Couldn't prepare the audio",
+  transcribe: 'Transcription failed',
+}
+
 /** Where an episode without a transcript is (docs/ui.md §4.1, "Episode not yet
  * transcribed"), with the next step to take. */
 function TranscriptState({ episode }: { episode: EpisodeDetail }) {
@@ -158,20 +166,40 @@ function TranscriptState({ episode }: { episode: EpisodeDetail }) {
       Transcribe now
     </button>
   )
+  const again = (
+    <button
+      type="button"
+      className="btn"
+      disabled={transcribe.isPending}
+      onClick={() => transcribe.mutate()}
+    >
+      Try again
+    </button>
+  )
   let body: ReactNode
 
   if (task === 'error') {
     body = (
       <>
         <p className="alert">{episode.error ?? 'Transcription failed.'}</p>
-        <button
-          type="button"
-          className="btn"
-          disabled={transcribe.isPending}
-          onClick={() => transcribe.mutate()}
-        >
-          Try again
-        </button>
+        {again}
+      </>
+    )
+  } else if (task === 'pending' && stage !== null && episode.last_error) {
+    // Failed, and waiting to be tried again: Try again doesn't wait.
+    body = (
+      <>
+        <p className="alert">
+          {FAILED[stage]}: {episode.last_error}
+        </p>
+        <p>
+          {episode.retry_at
+            ? `Trying again at ${formatWhen(episode.retry_at)}.`
+            : stage === 'transcribe'
+              ? 'Trying again in the next session.'
+              : 'Trying again now.'}
+        </p>
+        {again}
       </>
     )
   } else if (progress !== null) {

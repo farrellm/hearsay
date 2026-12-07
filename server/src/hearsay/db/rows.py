@@ -254,6 +254,10 @@ class EpisodeDetail(TypedDict):
     stage: str | None  # the stage of its latest task (where it is in the pipeline)
     task: TaskStatus | None  # that task's status; None if nothing was ever queued
     now: bool  # that task is queued for Transcribe now
+    # While that task waits to be tried again: why its last run failed, and when it's due
+    # (None once that's past).
+    last_error: str | None
+    retry_at: str | None
     downloaded: bool  # the audio is stored here, not streamed from the show's host
     chapters_url: str | None
     chapters: str | None  # JSON [{start, title}]; None: not fetched yet

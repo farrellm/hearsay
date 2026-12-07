@@ -19,7 +19,13 @@ scheduling) is built: the start rules, priority order, rotation, budget and rese
 measured real-time factor, live events, the GPU chip and the Session sheet, tested against the
 fake Colab and the real worker app; a scratch server served the status, settings and event
 stream. Its check (a week of `auto` feeds transcribed with no action, under the cap, no session
-outliving its idle grace) starts once it's deployed.
+outliving its idle grace) starts once it's deployed. M2.5 (recovery) is done: each fault is
+tested against the fakes in CI, and was run once for real on a scratch server with three
+43 min episodes on a T4. The SSH tunnel killed mid-ASR was re-opened in 3 s and both jobs
+followed again, with nothing re-sent. `kill -9` of the server mid-drain: the restarted server
+took back the session and its two jobs. `colab stop` mid-episode: the session ended as lost
+74 s later, a fresh T4 started after the 5 min backoff, and both episodes were transcribed on
+it. Each episode got exactly one transcript, and no attempt was charged.
 
 ## 1. Overview
 
@@ -315,13 +321,26 @@ Degas starts sessions by hand. Hearsay starts them from the backlog.
   ever touches its own session name (`hearsay`). If the account's assignment count says
   another VM is up, Hearsay still starts, since Colab allows several, but the session sheet
   shows it.
-- **Recovery:** if the server restarts with a session recorded as live, it checks
-  `colab status`, re-opens the tunnel and calls `GET /state` to collect finished results.
-  Anything in flight that's unaccounted for goes back to the queue. If the VM is gone, the
-  session is marked ended and its tasks are re-queued. Every task is idempotent: it is keyed
-  by episode and stage, and records the input it was run on (`tasks.input_ref`). A result
-  whose input no longer matches the episode (a re-downloaded file, or a newer transcript
-  version) is discarded.
+- **Recovery:** if the server restarts with a session recorded as ready, it checks
+  `colab status`, re-opens the tunnel and calls `GET /state`, then drains that session: it
+  follows again the jobs whose episodes still wait for them (collecting finished results,
+  re-attaching to queued and running ones) before handing out anything else, and acknowledges
+  the rest. Anything in flight that's unaccounted for goes back to the queue. If the VM is
+  gone, the session is marked ended (`lost`) and its tasks are re-queued; a session that was
+  starting or stopping, or whose worker doesn't answer, is stopped. A server stopped cleanly
+  (SIGTERM, a deploy) stops its session first, so a VM is never left running by a server that
+  isn't coming back; recovery is for a server that was killed. When the tunnel drops
+  mid-drain, the server reconnects and finds its jobs on the worker the same way, so an
+  episode is never uploaded or transcribed twice. Every task is idempotent: it is keyed by
+  episode and stage, and records the input it was run on (`tasks.input_ref`). A job is matched
+  to its input by the audio's sha256 in its inbox file name, and a result whose input no
+  longer matches the episode (a re-downloaded file, or a newer transcript version) is
+  discarded, as is one whose task has moved on. The worker reports each job's GPU time, so
+  the real-time factor (§8.4) holds for re-attached jobs too.
+- **Retries:** a failed stage is tried again after 1 min, 10 min, 1 h and 6 h, then fails
+  for good. A lost worker or VM isn't the episode's fault and costs it no attempt. While a
+  stage waits for its retry, the episode screen shows why it failed and when it runs again;
+  Try again (Transcribe now) runs it at once.
 - **Liveness:** in Phase 0, a VM whose kernel sat idle for 45 min, while only the
   SSH-launched worker was busy, was not reclaimed. So there's no `exec` heartbeat by default.
   It stays available as a setting (`keepalive_exec_minutes`, off). Unexpected `SessionGone`s

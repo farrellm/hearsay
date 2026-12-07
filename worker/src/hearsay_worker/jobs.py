@@ -12,6 +12,7 @@ import contextlib
 import logging
 import queue
 import threading
+import time
 import uuid
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
@@ -152,7 +153,7 @@ class JobManager:
                 request=None,
                 path=None,
                 loop=None,
-                events=[{"t": "done", "job": info.id}],
+                events=[{"t": "done", "job": info.id, "seconds": info.seconds}],
             )
         self._thread = threading.Thread(target=self._loop, name="gpu-jobs", daemon=True)
         self._thread.start()
@@ -237,11 +238,18 @@ class JobManager:
                 )
 
         record.update({"t": "running"}, status="running")
+        started = time.monotonic()
         try:
             transcript = self._pipeline(self.models, record.request, record.path, report)
-            done = record.info.model_copy(update={"status": "done", "stage": None, "progress": 1.0})
-            self.results.put(done, transcript)
-            record.update({"t": "done"}, status="done", stage=None, progress=1.0)
+            seconds = time.monotonic() - started
+            fields: dict[str, Any] = {
+                "status": "done",
+                "stage": None,
+                "progress": 1.0,
+                "seconds": seconds,
+            }
+            self.results.put(record.info.model_copy(update=fields), transcript)
+            record.update({"t": "done", "seconds": seconds}, **fields)
         except Exception as e:
             log.exception("job %s (episode %s) failed", record.id, record.info.episode_id)
             message = f"{type(e).__name__}: {e}" if str(e) else type(e).__name__

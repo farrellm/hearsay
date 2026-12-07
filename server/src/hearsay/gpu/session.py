@@ -12,6 +12,7 @@ import shlex
 import tempfile
 import time
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Unpack
 
@@ -271,21 +272,62 @@ class SessionManager:
         """Server shutdown: drop the connection, leave the VM (`recover` deals with it)."""
         await self._teardown()
 
-    async def recover(self) -> None:
-        """After a server (re)start: stop a VM that the last process left running.
+    async def recover(self) -> bool:
+        """After a server (re)start: find the session the last process left (design.md §5.3).
 
-        Collecting what it finished is M2.5's recovery; until then its work is redone.
+        A ready session whose VM is still there is taken back: the tunnel is opened again and
+        the worker checked, and True returned so the scheduler drains it (collecting what the
+        worker finished meanwhile). A VM that's gone ends the session; one that was starting
+        or stopping, or whose worker doesn't answer, is stopped. Its work was put back in the
+        queue already.
         """
         row = self.db.latest_session()
         self.session = row
+        self.health = None
         if row is None or row["state"] == "ended":
-            return
+            return False
         try:
             alive = await self.colab.is_alive()
         except ColabError as e:
             log.warning("colab status failed during recovery: %s", e)
-            alive = True  # stop it to be sure
-        await self._end("server restart", None, stop_vm=alive)
+            alive = True  # try to reach it; it's stopped if that fails
+        if not alive:
+            self._log_reclaim()
+            await self._end("lost", "The Colab VM was gone after a server restart", stop_vm=False)
+            return False
+        if row["state"] != "ready":
+            await self._end("server restart", None, stop_vm=True)
+            return False
+        self._step("Reconnecting")
+        if not await self.reconnect():
+            await self._end(
+                "error", "Couldn't reach the worker after a server restart", stop_vm=True
+            )
+            return False
+        self._step(None)
+        log.info("took back session %d on %s after a server restart", row["id"], row["gpu"])
+        return True
+
+    def age_s(self) -> float | None:
+        """How long ago the session's VM was allocated."""
+        if self.session is None:
+            return None
+        started = datetime.fromisoformat(self.session["started_at"])
+        return (datetime.now(UTC) - started).total_seconds()
+
+    def _log_reclaim(self) -> None:
+        """Colab took the VM back unasked: its age shows the real lifetime limit over time
+        (design.md §5.3, `max_session_hours`)."""
+        age = self.age_s()
+        if age is not None:
+            log.warning("the Colab VM was reclaimed %.2f h after it was allocated", age / 3600)
+
+    async def reclaimed(self) -> None:
+        """Colab no longer has the VM."""
+        if not self.active:
+            return
+        self._log_reclaim()
+        await self._end("lost", "The Colab VM was reclaimed", stop_vm=False)
 
     # -- bootstrap -------------------------------------------------------------------------
 

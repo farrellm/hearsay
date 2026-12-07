@@ -12,6 +12,12 @@ The budget has the last word (`Budget`): below the reserve nothing starts or is 
 over the month's cap only Transcribe now does (the sheet's asks first). Stopping a session by
 hand holds the automatic rules for `max_wait_hours`. A session older than `max_session_hours`
 finishes what it has, stops, and the rules decide whether a fresh one follows.
+
+Recovery (design.md §5.3): a session the last server left running is taken back and drained,
+starting with what its worker holds: finished results are collected, jobs still queued or
+running are followed again. An episode handed out again after the tunnel dropped is found on
+the worker the same way, so it's neither uploaded nor transcribed twice. A result is stored
+only for the audio the episode has now, and only once.
 """
 
 import asyncio
@@ -35,7 +41,7 @@ from hearsay.gpu.worker_client import WorkerError, WorkerUnreachableError
 from hearsay.media.download import AudioStore
 from hearsay.tasks import DOWNLOAD, PREPARE, TRANSCRIBE, Priority, retry_at
 from hearsay.transcripts import TranscriptStore
-from hearsay_worker.spec import Stage, TranscribeRequest, Transcript
+from hearsay_worker.spec import JobInfo, Stage, TranscribeRequest, Transcript
 
 log = logging.getLogger(__name__)
 
@@ -196,8 +202,10 @@ class Transcriber:
         """Start a session whenever the rules call for one, forever."""
         if n := self.db.reset_running(TRANSCRIBE):
             log.info("re-queueing %d transcriptions interrupted by a restart", n)
-        await self.sessions.recover()
+        resumed = await self.sessions.recover()
         try:
+            if resumed and self.sessions.session is not None:
+                await self._run_session(None, self.sessions.session["started_by"] == "manual")
             while True:
                 rule = self._rule()
                 if (
@@ -205,20 +213,9 @@ class Transcriber:
                     and time.monotonic() >= self._start_after
                     and await self._may_start(rule)
                 ):
-                    self._stop_requested = False
-                    self._manual = rule == "manual"
                     self._manual_requested = False
                     log.info("starting a session (%s)", rule)
-                    self._current = asyncio.create_task(self._session(rule))
-                    try:
-                        await asyncio.shield(self._current)
-                    except asyncio.CancelledError:
-                        if not self._current.cancelled():  # we are cancelled, not the session
-                            raise
-                    finally:
-                        self._current = None
-                        self._manual = False
-                        self.announce()
+                    await self._run_session(rule, rule == "manual")
                 await self._sleep()
         finally:
             if self._current is not None:
@@ -226,6 +223,21 @@ class Transcriber:
                 await asyncio.gather(self._current, return_exceptions=True)
             await self._cancel_jobs()
             await self.sessions.aclose()
+
+    async def _run_session(self, rule: str | None, manual: bool) -> None:
+        """Run one session to its end: started for `rule`, or taken back (None)."""
+        self._stop_requested = False
+        self._manual = manual
+        self._current = asyncio.create_task(self._session(rule))
+        try:
+            await asyncio.shield(self._current)
+        except asyncio.CancelledError:
+            if not self._current.cancelled():  # we are cancelled, not the session
+                raise
+        finally:
+            self._current = None
+            self._manual = False
+            self.announce()
 
     async def stop(self) -> None:
         """Stop the session now, at your request. What it was transcribing goes back to the
@@ -337,18 +349,21 @@ class Transcriber:
 
     # -- one session -----------------------------------------------------------------------
 
-    async def _session(self, rule: str) -> None:
+    async def _session(self, rule: str | None) -> None:
+        """Start a session for `rule` (None: drain the one `recover` took back), drain it,
+        and end it."""
         try:
-            try:
-                await self.sessions.start(rule)
-            except SessionError as e:
-                self.error = str(e)
-                self._start_after = time.monotonic() + self.iv.start_backoff
-                return
+            if rule is not None:
+                try:
+                    await self.sessions.start(rule)
+                except SessionError as e:
+                    self.error = str(e)
+                    self._start_after = time.monotonic() + self.iv.start_backoff
+                    return
             self.error = None
-            reason = "stopped"  # if the drain is cancelled
+            reason = "server stopped"  # if the drain is cancelled: the server is shutting down
             try:
-                reason = await self._drain()
+                reason = await self._drain(resumed=rule is None)
             finally:
                 await self._cancel_jobs()
                 await self._end(reason)
@@ -358,19 +373,22 @@ class Transcriber:
 
     async def _end(self, reason: str) -> None:
         if reason == "lost":
-            await self.sessions.fail("Lost the worker")
+            await self.sessions.fail("Lost the worker")  # unless it's already ended
             # Don't start another straight away: whatever lost it may still be wrong.
             self._start_after = time.monotonic() + self.iv.start_backoff
         else:
             await self.sessions.stop(reason)
 
-    async def _drain(self) -> str:
+    async def _drain(self, *, resumed: bool = False) -> str:
         """Feed the worker until the queue has been empty for the idle grace, or the session
-        is old enough to rotate. Returns why the session should end."""
-        started = time.monotonic()
-        checked = started
+        is old enough to rotate. Returns why the session should end. A session taken back
+        after a restart first adopts what its worker holds."""
+        started = time.monotonic() - (self.sessions.age_s() or 0)
+        checked = time.monotonic()
         idle_since: float | None = None
         self._handed = 0
+        if resumed:
+            await self._adopt()
         while True:
             sched = self.config.scheduler  # settings may change mid-session
             if self._stop_requested:
@@ -404,13 +422,55 @@ class Transcriber:
             task = self.db.claim(TRANSCRIBE, now(), self._floor())
             if task is None:
                 return
-            if self.sessions.session is not None:
-                self.db.set_task_session(task["id"], self.sessions.session["id"])
-            self._handed += 1
-            job = asyncio.create_task(self._job(task))
-            self._jobs[job] = task
-            job.add_done_callback(self._job_done)
-            self.changed(task["episode_id"])
+            self._hand_out(task)
+
+    def _hand_out(self, task: TaskRow) -> None:
+        """Run a claimed task in this session."""
+        if self.sessions.session is not None:
+            self.db.set_task_session(task["id"], self.sessions.session["id"])
+        self._handed += 1
+        job = asyncio.create_task(self._job(task))
+        self._jobs[job] = task
+        job.add_done_callback(self._job_done)
+        self.changed(task["episode_id"])
+
+    async def _adopt(self) -> None:
+        """After a server restart: follow again the worker's jobs whose episodes still wait
+        for them, collecting those it finished, and drop the rest. Their work is pending again
+        (`reset_running`); here it's claimed back before anything else is handed out."""
+        worker = self.sessions.worker
+        if worker is None:
+            return
+        try:
+            state = await worker.state()
+        except WorkerError as e:
+            log.warning("couldn't read the worker's jobs after a restart: %s", e)
+            return  # the drain finds out whether the worker is still there
+        adopted = 0
+        for info in _by_preference(state.jobs):
+            task = self.db.open_task(info.episode_id, TRANSCRIBE)
+            if (
+                task is not None
+                and task["status"] == "pending"
+                and info.status != "error"
+                and info.remote_path == self._remote_name(info.episode_id)
+                and (task := self.db.claim_task(task["id"])) is not None
+            ):
+                self._hand_out(task)
+                adopted += 1
+            elif info.status != "running":  # (a running job can't be dropped; it's left)
+                with contextlib.suppress(WorkerError):
+                    await worker.ack(info.id)
+        if adopted:
+            log.info("took back %d jobs from the worker", adopted)
+
+    def _remote_name(self, episode_id: int, sha: str | None = None) -> str | None:
+        """The name the episode's prepared audio has in the worker's inbox (None without
+        audio): its sha256 is in the name, so a job is matched to the audio it was run on."""
+        if sha is None:
+            episode = self.db.episode(episode_id)
+            sha = episode["audio_sha256"] if episode else None
+        return f"{episode_id}-{sha[:16]}.opus" if sha else None
 
     def _job_done(self, job: asyncio.Task[None]) -> None:
         self._jobs.pop(job, None)
@@ -463,21 +523,28 @@ class Transcriber:
         if worker is None or tunnel is None:
             raise _Lost("no worker")
 
-        self._progress(episode_id, Progress("uploading"))
-        name = f"{episode_id}-{sha[:16]}.opus"
+        name = self._remote_name(episode_id, sha)
+        assert name is not None
         try:
-            async with self._upload:  # one upload at a time: the waiting one, behind compute
-                await tunnel.upload(local, f"{INBOX}/{name}")
-            request = TranscribeRequest(
-                episode_id=episode_id,
-                remote_path=name,  # the worker finds it in its inbox
-                language=(feed["language_override"] or _language(feed["language"]))
-                if feed
-                else None,
-                diarize=feed["diarize"] if feed else True,
-            )
-            job = await worker.transcribe(request)
-            self._progress(episode_id, Progress("queued"))
+            # Handed out before, and the worker still has it (the tunnel dropped, or the
+            # server restarted): follow it again instead of sending it twice.
+            job = await self._on_worker(episode_id, name)
+            if job is None:
+                self._progress(episode_id, Progress("uploading"))
+                async with self._upload:  # one upload at a time: the waiting one, behind compute
+                    await tunnel.upload(local, f"{INBOX}/{name}")
+                request = TranscribeRequest(
+                    episode_id=episode_id,
+                    remote_path=name,  # the worker finds it in its inbox
+                    language=(feed["language_override"] or _language(feed["language"]))
+                    if feed
+                    else None,
+                    diarize=feed["diarize"] if feed else True,
+                )
+                job = await worker.transcribe(request)
+            else:
+                log.info("episode %d: following job %s again", episode_id, job.id)
+            self._progress(episode_id, Progress("running" if job.status == "running" else "queued"))
             error, gpu_seconds = await self._follow(episode_id, job.id)
             if error is not None:
                 await worker.ack(job.id)
@@ -493,16 +560,28 @@ class Transcriber:
         with contextlib.suppress(WorkerError):
             await worker.ack(job.id)
 
-    async def _follow(self, episode_id: int, job_id: str) -> tuple[str | None, float | None]:
-        """Follow the job's events to its end. Returns its error (None when it's done), and
-        how long it ran on the GPU."""
+    async def _on_worker(self, episode_id: int, name: str) -> JobInfo | None:
+        """The worker's job for this episode's audio, if it has one that hasn't failed. A
+        failed one was counted when it failed, or is tried again now: it's dropped."""
         worker = self.sessions.worker
         assert worker is not None
-        running_at: float | None = None
+        found = None
+        for info in (await worker.state()).jobs:
+            if info.episode_id != episode_id or info.remote_path != name:
+                continue
+            if info.status == "error":
+                await worker.ack(info.id)
+            elif found is None or _PREFERENCE[info.status] < _PREFERENCE[found.status]:
+                found = info
+        return found
+
+    async def _follow(self, episode_id: int, job_id: str) -> tuple[str | None, float | None]:
+        """Follow the job's events (replayed from its start) to its end. Returns its error
+        (None when it's done), and how long it ran on the GPU, as the worker measured it."""
+        worker = self.sessions.worker
+        assert worker is not None
         async for event in worker.events(job_id):
             kind = event.get("t")
-            if kind in ("running", "progress") and running_at is None:
-                running_at = time.monotonic()
             if kind == "running":
                 self._progress(episode_id, Progress("running"))
             elif kind == "progress":
@@ -511,7 +590,8 @@ class Transcriber:
                     Progress("running", event.get("stage"), float(event.get("progress", 0))),
                 )
             elif kind == "done":
-                return None, None if running_at is None else time.monotonic() - running_at
+                seconds = event.get("seconds")
+                return None, None if seconds is None else float(seconds)
             elif kind == "error":
                 return str(event.get("message") or "The worker failed"), None
         raise _Lost("the job's event stream ended early")
@@ -532,6 +612,11 @@ class Transcriber:
         episode_id = task["episode_id"]
         episode = self.db.episode(episode_id)
         if episode is None:
+            return
+        current = self.db.task(task["id"])
+        if current is None or current["status"] != "running":
+            # Not this job's any more (re-queued, or done by another): never store twice.
+            log.info("episode %d's transcription moved on meanwhile; dropping a result", episode_id)
             return
         if episode["audio_sha256"] != sha:
             # The audio changed under the job (a re-download): this transcript doesn't match
@@ -575,10 +660,19 @@ class Transcriber:
                 await worker.health()
                 return  # another job already reconnected
             if not await self.sessions.is_alive():
-                await self.sessions.fail("The Colab VM was reclaimed")
+                await self.sessions.reclaimed()
             elif not await self.sessions.reconnect():
                 await self.sessions.fail("Lost the worker")
         self._wake.set()
+
+
+# Which of an episode's jobs to follow when the worker has several: the furthest along.
+_PREFERENCE = {"done": 0, "running": 1, "queued": 2, "error": 3}
+
+
+def _by_preference(jobs: list[JobInfo]) -> list[JobInfo]:
+    """The worker's jobs, each episode's furthest along first."""
+    return sorted(jobs, key=lambda j: (j.episode_id, _PREFERENCE[j.status]))
 
 
 def _waiting_since(w: WorkRow) -> datetime:

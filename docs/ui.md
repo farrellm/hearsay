@@ -213,6 +213,8 @@ pipeline and offers the next step:
 
 - "Waiting for the next session. About 4 h of audio is ahead of it." with **Transcribe now**.
 - "Transcribing, 63%" with a thin progress line. Live, from SSE.
+- "Download failed: HTTP 503. Trying again at 3:40 pm." with **Try again**, while a failed
+  stage waits for its retry ("Trying again in the next session" once a transcription is due).
 - "Transcription failed: the audio file couldn't be decoded." with **Try again**.
 
 Playback works in every state.

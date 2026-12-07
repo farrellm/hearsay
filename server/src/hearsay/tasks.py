@@ -61,8 +61,9 @@ def retry_at(attempts: int) -> str | None:
 def process(db: Database, episode_id: int, priority: int) -> None:
     """Queue whatever the episode needs next to be transcribed (design.md §10 `process`).
 
-    Work already queued is raised to `priority`; a stage that failed for good is tried again
-    from scratch. A transcribed episode is left alone (retranscribing is its own action).
+    Work already queued is raised to `priority`, and a retry waiting out its backoff is due at
+    once; a stage that failed for good is tried again from scratch. A transcribed episode is
+    left alone (retranscribing is its own action).
     """
     with db.transaction():
         db.raise_priority(episode_id, priority)
@@ -70,6 +71,7 @@ def process(db: Database, episode_id: int, priority: int) -> None:
             return
         task = db.latest_task(episode_id)
         if task is not None and task["status"] in ("pending", "running"):
+            db.due_now(task["id"])  # you asked for it: don't wait for the backoff
             return
         if task is not None and task["status"] == "error":
             db.retry(episode_id, task["stage"], priority)

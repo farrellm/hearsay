@@ -95,6 +95,8 @@ def test_transcribe_lifecycle(client: TestClient, paths: Paths) -> None:
     info = client.get(f"/jobs/{job['id']}").json()
     assert info["status"] == "done"
     assert info["progress"] == 1.0
+    assert info["seconds"] >= 0
+    assert evs[-1]["seconds"] == info["seconds"]  # its time on the GPU
     resp = client.get(f"/jobs/{job['id']}/result")
     assert resp.status_code == 200
     transcript = Transcript.model_validate_json(resp.content)
@@ -209,7 +211,9 @@ def test_results_survive_a_worker_restart(paths: Paths, asr: StubAsr) -> None:
         assert state["results"] == [job["id"]]
         assert state["jobs"][0]["episode_id"] == 1
         assert state["jobs"][0]["status"] == "done"
-        assert events(c, job["id"])[-1]["t"] == "done"
+        done = events(c, job["id"])[-1]
+        assert done["t"] == "done"
+        assert done["seconds"] == state["jobs"][0]["seconds"] is not None  # still known
         assert c.get(f"/jobs/{job['id']}/result").status_code == 200
         assert c.delete(f"/jobs/{job['id']}").status_code == 204
         assert c.get("/state").json()["results"] == []

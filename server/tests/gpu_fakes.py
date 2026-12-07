@@ -1,9 +1,12 @@
 """Fakes for the Colab CLI and the SSH tunnel. The worker is the real app, over ASGI, with stub
-models, so the server's GPU code is tested against the worker's actual HTTP API."""
+models, so the server's GPU code is tested against the worker's actual HTTP API, through a
+tunnel that can drop and on a VM that Colab can reclaim."""
 
+import asyncio
 import shutil
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+import threading
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -42,11 +45,14 @@ class FakeColab:
         self.code: list[str] = []  # what each `exec` ran
         self.exec_output = f"{STARTED_MARKER} 123\n"
         self.no_gpu: set[str] = set()  # `new` fails for these
+        self.on_new: Callable[[], Awaitable[None]] | None = None  # a fresh VM is needed
 
     async def new(self, gpu: str | None) -> None:
         self.calls.append(f"new {gpu}")
         if gpu in self.no_gpu:
             raise ColabNoGpu(gpu)
+        if self.on_new is not None:
+            await self.on_new()
         self.alive = True
 
     async def stop(self) -> None:
@@ -86,6 +92,7 @@ class FakeTunnel:
     def __init__(self, vm: FakeVm) -> None:
         self.vm = vm
         self.opened = False
+        self.cut = asyncio.Event()  # set when it closes: requests through it fail
 
     @property
     def local_port(self) -> int:
@@ -95,7 +102,12 @@ class FakeTunnel:
         self.opened = True
 
     async def close(self) -> None:
+        self.drop()
+
+    def drop(self) -> None:
+        """The connection dies: what's in flight through it fails, and so does what follows."""
         self.opened = False
+        self.cut.set()
 
     async def is_open(self) -> bool:
         return self.opened
@@ -123,6 +135,28 @@ class FakeTunnel:
             shutil.copyfile(local, dest)
 
 
+class TunnelTransport(httpx2.AsyncBaseTransport):
+    """The worker app, reached through a tunnel: nothing gets through once it has dropped,
+    and a request waiting on it (a job's event stream) fails when it drops."""
+
+    def __init__(self, app: httpx2.AsyncBaseTransport, tunnel: FakeTunnel) -> None:
+        self.app = app
+        self.tunnel = tunnel
+
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+        if not self.tunnel.opened:
+            raise httpx2.ConnectError("the tunnel is closed")
+        answer = asyncio.ensure_future(self.app.handle_async_request(request))
+        cut = asyncio.ensure_future(self.tunnel.cut.wait())
+        await asyncio.wait({answer, cut}, return_when=asyncio.FIRST_COMPLETED)
+        cut.cancel()
+        if answer.done():
+            return answer.result()
+        answer.cancel()
+        await asyncio.gather(answer, return_exceptions=True)
+        raise httpx2.ReadError("the tunnel dropped")
+
+
 # ── stub models ──────────────────────────────────────────────────────────────────────────────
 
 
@@ -139,9 +173,16 @@ class StubAsr:
     fail: str | None = None
     name: str = "stub/asr"
     languages: list[str | None] = field(default_factory=list)
+    # While `hold` is set, a job waits mid-ASR (`entered` says one has) until `release`.
+    hold: bool = False
+    entered: threading.Event = field(default_factory=threading.Event)
+    release: threading.Event = field(default_factory=threading.Event)
 
     def transcribe(self, audio: Audio, language: str | None, progress: Progress) -> AsrResult:
         self.languages.append(language)
+        if self.hold:
+            self.entered.set()
+            self.release.wait(10)
         if self.fail:
             raise RuntimeError(self.fail)
         progress(1.0)
@@ -188,15 +229,14 @@ class Gpu:
     """Services wired to a fake Colab whose VM runs the real worker app."""
 
     def __init__(self, tmp_path: Path, web: FakeWeb) -> None:
+        self.tmp_path = tmp_path
         self.colab = FakeColab()
-        self.vm = FakeVm(home=tmp_path / "vm")
-        self.worker_paths = Paths(home=self.vm.home)
         self.asr = StubAsr([AsrChunk(0, 3, words("Hello there. Welcome back to the show."))])
         self.diarizer = StubDiarizer([Turn(0, 1.2, "A"), Turn(1.2, 3.0, "B")])
         self.worker_exits = 0
-        self.worker_app = create_worker_app(
-            self.worker_paths, stub_engines(self.asr, self.diarizer), self._exit
-        )
+        self.vms = 0
+        self._new_vm()
+        self._stack: AsyncExitStack | None = None
         token = tmp_path / "hf-token"
         token.write_text("hf_test_token\n")
         self.config = Config(
@@ -211,16 +251,47 @@ class Gpu:
         self.web = web
         self.tunnels: list[FakeTunnel] = []
 
+    def _new_vm(self) -> None:
+        self.vms += 1
+        self.vm = FakeVm(home=self.tmp_path / f"vm{self.vms}")
+        self.worker_paths = Paths(home=self.vm.home)
+        self.worker_app = create_worker_app(
+            self.worker_paths, stub_engines(self.asr, self.diarizer), self._exit
+        )
+
     def _exit(self) -> None:
         self.worker_exits += 1
+
+    async def worker_up(self) -> None:
+        """The VM's worker process (its lifespan), until the test ends."""
+        assert self._stack is not None
+        await self._stack.enter_async_context(
+            self.worker_app.router.lifespan_context(self.worker_app)
+        )
+
+    def reclaim(self) -> None:
+        """Colab takes the VM back: its tunnel dies, and the next `new` gets a fresh VM, whose
+        worker knows nothing of the old one's jobs."""
+        self.colab.alive = False
+        for t in self.tunnels:
+            t.drop()
+
+        async def fresh() -> None:
+            self.colab.on_new = None
+            self._new_vm()
+            await self.worker_up()
+
+        self.colab.on_new = fresh
 
     def tunnel(self) -> Tunnel:
         t = FakeTunnel(self.vm)
         self.tunnels.append(t)
         return t
 
-    def worker(self, _tunnel: Tunnel) -> WorkerClient:
-        return WorkerClient("http://worker", transport=httpx2.ASGITransport(app=self.worker_app))
+    def worker(self, tunnel: Tunnel) -> WorkerClient:
+        assert isinstance(tunnel, FakeTunnel)
+        app = httpx2.ASGITransport(app=self.worker_app)
+        return WorkerClient("http://worker", transport=TunnelTransport(app, tunnel))
 
     def build(self) -> Services:
         svc = build_services(
@@ -236,12 +307,29 @@ class Gpu:
         return svc
 
     @asynccontextmanager
+    async def vm_up(self) -> AsyncIterator[None]:
+        """The worker app's lifespan (each VM's, once there are several)."""
+        async with AsyncExitStack() as stack:
+            self._stack = stack
+            await self.worker_up()
+            try:
+                yield
+            finally:
+                self.asr.release.set()  # a job left waiting ends with the test
+                self._stack = None
+
+    @asynccontextmanager
+    async def server(self) -> AsyncIterator[Services]:
+        """Services whose runners all run (inside `vm_up`): one server process."""
+        svc = self.build()
+        await svc.start_runners()
+        try:
+            yield svc
+        finally:
+            await svc.stop()
+
+    @asynccontextmanager
     async def running(self) -> AsyncIterator[Services]:
         """The worker app's lifespan, and services whose runners all run."""
-        async with self.worker_app.router.lifespan_context(self.worker_app):
-            svc = self.build()
-            await svc.start_runners()
-            try:
-                yield svc
-            finally:
-                await svc.stop()
+        async with self.vm_up(), self.server() as svc:
+            yield svc

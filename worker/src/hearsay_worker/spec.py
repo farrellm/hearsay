@@ -66,6 +66,9 @@ class JobInfo(Spec):
     stage: Stage | None = None
     progress: float = Field(default=0, ge=0, le=1)  # fraction of the job's GPU work done
     error: str | None = None
+    # Seconds the job spent on the GPU, once done: the server can't time a job it reattached
+    # to after a restart from its replayed events.
+    seconds: float | None = Field(default=None, ge=0)
 
 
 class WorkerState(Spec):

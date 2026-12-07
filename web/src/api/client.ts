@@ -134,6 +134,10 @@ export interface EpisodeDetail {
   task: TaskStatus | null
   /** That task is queued for Transcribe now. */
   now: boolean
+  /** While that task waits to be tried again: why its last run failed… */
+  last_error: string | null
+  /** …and when it runs again (null once that's past). */
+  retry_at: string | null
   /** Stored on the server; otherwise it streams from the show's host. */
   downloaded: boolean
   chapters: Chapter[]

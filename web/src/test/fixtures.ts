@@ -84,6 +84,8 @@ export function episodeDetail(id: number, changes: Partial<EpisodeDetail> = {}):
     stage: 'download',
     task: 'done',
     now: false,
+    last_error: null,
+    retry_at: null,
     downloaded: true,
     chapters: [],
     default_speed: null,
