@@ -1,0 +1,132 @@
+/* The Search tab (docs/ui.md §4.3): the box, results grouped by episode, recent searches. */
+
+.search .hint.alert {
+  color: var(--alert);
+}
+
+.results {
+  margin-top: 8px;
+}
+
+.result {
+  padding: 12px 0 8px;
+}
+
+.result-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 var(--gutter);
+}
+
+.result-show {
+  overflow: hidden;
+  color: var(--graphite);
+  font-size: var(--t-sm);
+  line-height: var(--t-sm-lh);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.result-title {
+  font-family: var(--serif);
+  font-size: var(--t-body);
+  line-height: 1.35;
+  font-weight: 500;
+}
+
+.result-date {
+  align-self: start;
+  color: var(--graphite);
+  font-size: var(--t-xs);
+  line-height: var(--t-xs-lh);
+  white-space: nowrap;
+}
+
+.moments {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Indented under the artwork; every quote opens to its moment (principle 3). */
+.moment {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px var(--gutter) 8px calc(var(--gutter) + 60px);
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .moment:hover {
+    background: var(--rule);
+  }
+}
+
+.moment-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.moment-time {
+  color: var(--pen);
+  font-size: var(--t-sm);
+  line-height: var(--t-sm-lh);
+  font-variant-numeric: tabular-nums;
+}
+
+.moment-text {
+  font-family: var(--serif);
+  font-size: var(--t-body);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+/* A word the query matched: pen underline, never the marker (principle 2). */
+.hit {
+  background: none;
+  color: inherit;
+  text-decoration: underline 2px var(--pen);
+  text-underline-offset: 4px;
+}
+
+.results[aria-busy='true'] {
+  opacity: 0.6;
+}
+
+.more {
+  margin: 16px 0;
+}
+
+.recent h2 {
+  padding: 24px 0 4px;
+  color: var(--graphite);
+  font-size: var(--t-sm);
+  line-height: var(--t-sm-lh);
+  font-weight: 700;
+}
+
+.recent ul {
+  margin: 0 calc(-1 * var(--gutter));
+  padding: 0;
+  list-style: none;
+}
+
+.recent-search {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px var(--gutter);
+  border: 0;
+  border-bottom: 1px solid var(--rule);
+  background: none;
+  font-family: var(--serif);
+  font-size: var(--t-body);
+  text-align: left;
+  cursor: pointer;
+}

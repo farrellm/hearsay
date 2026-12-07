@@ -12,9 +12,10 @@ makes them searchable, with a player tied to the transcript.
 
 | Path | What |
 |---|---|
-| `server/` | Home server (FastAPI + SQLite), package `hearsay`: `api/` routers and error statuses · `db/` schema migrations and queries · `feeds/` RSS, OPML and the poller · `media/` downloads, ffprobe and the artwork cache · `tasks.py` the task queue's stages and the download and prepare runners · `gpu/` the Colab session, worker bundle and client, the compute-unit budget, and the scheduler that starts sessions from the backlog · `events.py` the bus behind `/api/events` · `transcripts.py` transcript storage · `config.py` · `services.py` wiring |
+| `server/` | Home server (FastAPI + SQLite), package `hearsay`: `api/` routers and error statuses · `db/` schema migrations and queries · `feeds/` RSS, OPML and the poller · `media/` downloads, ffprobe and the artwork cache · `tasks.py` the task queue's stages and the download and prepare runners · `gpu/` the Colab session, worker bundle and client, the compute-unit budget, and the scheduler that starts sessions from the backlog · `search/` keyword search over the FTS5 index · `events.py` the bus behind `/api/events` · `transcripts.py` transcript storage · `config.py` · `services.py` wiring |
 | `worker/` | GPU worker that runs on the Colab VM, package `hearsay_worker`: `app.py` HTTP API · `jobs.py` queue, one GPU slot, results kept until acked · `pipeline.py` model interfaces, speakers, segments, hallucination filter · `asr.py`, `align.py`, `diarize.py` the real models · `spec.py` the types both sides share. `requirements-worker.txt` is what the VM installs |
-| `web/` | React + Vite PWA: `src/app` shell · `src/features/<part>` screens (`session/` the GPU chip and Session sheet) · `src/components`, `src/hooks`, `src/lib` shared · `src/api` typed client and query options · `src/styles` tokens |
+| `web/` | React + Vite PWA: `src/app` shell · `src/features/<part>` screens (`session/` the GPU chip and Session sheet, `search/` the Search tab) · `src/components`, `src/hooks`, `src/lib` shared · `src/api` typed client and query options · `src/styles` tokens |
+| `server/bench/` | Benchmarks against synthetic data (`keyword_search.py`: M3.1's latency check) |
 | `deploy/` | systemd user unit |
 | `spike/` | Throwaway Phase 0 scripts, kept for reference (not linted) |
 

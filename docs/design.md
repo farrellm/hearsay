@@ -25,7 +25,12 @@ tested against the fakes in CI, and was run once for real on a scratch server wi
 followed again, with nothing re-sent. `kill -9` of the server mid-drain: the restarted server
 took back the session and its two jobs. `colab stop` mid-episode: the session ended as lost
 74 s later, a fresh T4 started after the 5 min backoff, and both episodes were transcribed on
-it. Each episode got exactly one transcript, and no attempt was charged.
+it. Each episode got exactly one transcript, and no attempt was charged. M3.1 (keyword search)
+is done: on a synthetic 1,000 h library (1M segments, Zipf-distributed words;
+`server/bench/keyword_search.py`), exact phrases taken from the library all found matches,
+at p95 31 ms, and every query kind (very common words, prefixes, exclusions) stayed
+under 35 ms p95. On a copy of the real library (45 episodes, 58 h), 240 random four-word
+quotes all found their episode, at p95 5 ms.
 
 ## 1. Overview
 
@@ -439,11 +444,14 @@ data/
 - **`segments`**: transcript_id, i, start, end, speaker, text. Words stay in the JSON file:
   about 10k words per hour would make per-word rows the biggest table by far, for no query
   that needs them.
-- **`segments_fts`**: an FTS5 table over `segments.text` (external content). Tokenizer
-  `porter unicode61 remove_diacritics 2`. Only the current transcript version's segments are
-  in the index. Switching `is_current` deletes the old version's rows from `segments_fts` and
-  `chunks_vec` and inserts the new ones, in one transaction. Older versions keep their
-  `segments` rows, but are never searched.
+- **`segments_fts`**: an FTS5 table over `segments.text`, whose external content is the view
+  `current_segments` (the current versions' segments). Tokenizer
+  `porter unicode61 remove_diacritics 2`, with a prefix index for 2 and 3 characters. Only the
+  current transcript version's segments are in the index. Switching `is_current` deletes the
+  old version's rows from `segments_fts` and `chunks_vec` and inserts the new ones, in one
+  transaction; triggers keep the FTS5 side in step with every change to `is_current`, new
+  segments, and deletes (a cascade from an unsubscribed show included). Older versions keep
+  their `segments` rows, but are never searched.
 - **`chunks`**: id, transcript_id, start, end, text. **`chunks_vec`**: a sqlite-vec `vec0`
   table holding (chunk_id, embedding), along with the model id.
 - **`speakers`**: transcript_id, label (`S0`), name (yours or guessed), guessed (bool).
@@ -480,6 +488,14 @@ One box. Every query runs two retrievals and fuses the results:
 1. **Keyword:** FTS5 `MATCH` over segments, using bm25. It supports `"exact phrases"`,
    prefix `foo*`, and `-exclude`. A query is passed through as FTS5 syntax when it parses as
    that, and is otherwise quoted term by term.
+   - **Common words.** FTS5's bm25 counts every match of each term before it ranks anything,
+     and in speech the commonest words are in most segments, so one of them would make a
+     query cost time in proportion to the whole library. A term whose rarest word is in more
+     than 5,000 segments still has to match, but isn't ranked on (its bm25 weight is near zero
+     anyway). When every term is that common, the most recently transcribed episodes come
+     first, each with its first few matches, and the Search tab says so.
+   - FTS5 stems a prefix too, so a prefix ending in "y" can miss (`play*` is `plai*`, which
+     doesn't match "player"). Rare enough to leave.
 2. **Semantic:** embed the query on the CPU and take the top-k chunks by cosine similarity in
    sqlite-vec.
 3. **Fusion:** reciprocal rank fusion (k = 60). Each fused hit points at an episode and a time

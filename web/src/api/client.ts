@@ -322,6 +322,42 @@ export interface Imported {
   skipped: number
 }
 
+/** A run of a search snippet; `hit` runs are words the query matched. */
+interface SnippetPart {
+  text: string
+  hit: boolean
+}
+
+/** A matching line of a transcript. */
+export interface Moment {
+  start: number
+  end: number
+  speaker: Speaker | null
+  snippet: SnippetPart[]
+}
+
+export interface SearchEpisode {
+  id: number
+  feed_id: number
+  feed_title: string | null
+  title: string | null
+  published_at: string | null
+  duration_s: number | null
+  artwork: string | null
+  /** Its best matches, up to 3, in the order they're heard. */
+  moments: Moment[]
+}
+
+export interface SearchResults {
+  query: string
+  /** best: by relevance; newest: every word is so common that the most recently transcribed
+   * episodes come first. */
+  order: 'best' | 'newest'
+  episodes: SearchEpisode[]
+  /** There are more episodes past these. */
+  more: boolean
+}
+
 export const api = {
   health: () => request<Health>('GET', '/health'),
   feeds: () => request<FeedSummary[]>('GET', '/feeds'),
@@ -352,6 +388,8 @@ export const api = {
   queue: () => request<QueueItem[]>('GET', '/queue'),
   setQueue: (episodeIds: number[]) =>
     request<QueueItem[]>('PUT', '/queue', { episode_ids: episodeIds }),
+  search: (q: string, limit: number) =>
+    request<SearchResults>('GET', `/search?${new URLSearchParams({ q, limit: String(limit) })}`),
 }
 
 /** Save the place as the page goes away: a beacon outlives the page, where fetch may not. */

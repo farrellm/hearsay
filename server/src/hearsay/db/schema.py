@@ -3,7 +3,7 @@
 `PRAGMA user_version` records how many migrations a database has had. Each migration runs in
 its own transaction with the version bump, so a failed one leaves the database as it was.
 Never edit a migration that has shipped: append a new one. Tables that later phases need
-(FTS5, sqlite-vec chunks, items and entities) arrive as their own migrations then.
+(sqlite-vec chunks, items and entities) arrive as their own migrations then.
 """
 
 import sqlite3
@@ -204,6 +204,55 @@ MIGRATIONS: tuple[str, ...] = (
 
     -- now (Transcribe now on an episode), manual (on the Session sheet), backlog, waited.
     ALTER TABLE sessions ADD COLUMN started_by TEXT;
+    """,
+    # 6: M3.1 keyword search: an FTS5 index over the current transcripts' segments (design.md
+    # §7.2, §8.1), filled from the transcripts already stored. Episodes with one are searchable.
+    """
+    -- Its content is the current versions' segments: only those are searched (§7.2).
+    CREATE VIEW current_segments AS
+    SELECT s.id, s.text FROM segments s JOIN transcripts r ON r.id = s.transcript_id
+    WHERE r.is_current;
+    CREATE VIRTUAL TABLE segments_fts USING fts5 (
+        text,
+        content = 'current_segments',
+        content_rowid = 'id',
+        tokenize = 'porter unicode61 remove_diacritics 2',
+        prefix = '2 3'  -- short prefixes (`ca*`) would otherwise merge thousands of terms
+    );
+    INSERT INTO segments_fts (segments_fts) VALUES ('rebuild');
+
+    -- The index follows `is_current` wherever it changes. An external-content index is told
+    -- each row's old text to forget it, and must never be told about a row it doesn't hold.
+    CREATE TRIGGER segments_fts_insert AFTER INSERT ON segments
+    WHEN (SELECT is_current FROM transcripts WHERE id = new.transcript_id)
+    BEGIN
+        INSERT INTO segments_fts (rowid, text) VALUES (new.id, new.text);
+    END;
+    -- A cascade from an episode removes the transcript before its segments, so this one only
+    -- covers deleting a current transcript's segments directly; the next covers the cascade.
+    CREATE TRIGGER segments_fts_delete BEFORE DELETE ON segments
+    WHEN (SELECT is_current FROM transcripts WHERE id = old.transcript_id)
+    BEGIN
+        INSERT INTO segments_fts (segments_fts, rowid, text) VALUES ('delete', old.id, old.text);
+    END;
+    CREATE TRIGGER transcripts_fts_delete BEFORE DELETE ON transcripts
+    WHEN old.is_current
+    BEGIN
+        INSERT INTO segments_fts (segments_fts, rowid, text)
+        SELECT 'delete', id, text FROM segments WHERE transcript_id = old.id;
+    END;
+    CREATE TRIGGER transcripts_fts_switch AFTER UPDATE OF is_current ON transcripts
+    WHEN old.is_current != new.is_current
+    BEGIN
+        INSERT INTO segments_fts (segments_fts, rowid, text)
+        SELECT 'delete', id, text FROM segments WHERE transcript_id = new.id AND old.is_current;
+        INSERT INTO segments_fts (rowid, text)
+        SELECT id, text FROM segments WHERE transcript_id = new.id AND new.is_current;
+    END;
+
+    UPDATE episodes SET state = 'indexed'
+    WHERE state = 'transcribed'
+        AND EXISTS (SELECT 1 FROM transcripts r WHERE r.episode_id = episodes.id AND r.is_current);
     """,
 )
 

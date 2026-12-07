@@ -102,7 +102,7 @@ async def test_transcribe_now_runs_end_to_end(gpu: Gpu, mp3: bytes) -> None:
         assert list(gpu.worker_paths.results.iterdir()) == []
         assert gpu.asr.languages == ["en"]  # the feed's en-us
 
-        assert (episode["state"], episode["error"]) == ("transcribed", None)
+        assert (episode["state"], episode["error"]) == ("indexed", None)
         assert tasks(s, ep) == {
             DOWNLOAD: ("done", Priority.NOW),
             PREPARE: ("done", Priority.NOW),

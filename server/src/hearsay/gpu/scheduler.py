@@ -630,7 +630,8 @@ class Transcriber:
         )
         with self.db.transaction():
             self.db.finish_task(task["id"], input_ref=sha)
-            self.db.update_episode(episode_id, state="transcribed", error=None)
+            # Stored with its keyword index, so it's searchable at once (design.md §3).
+            self.db.update_episode(episode_id, state="indexed", error=None)
             if self.sessions.session is not None:
                 self.db.add_session_audio(self.sessions.session["id"], transcript.duration_s / 60)
         # The prepared copy's work is done (design.md §7.1).

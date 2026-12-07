@@ -11,11 +11,12 @@ import { Controls } from '@/features/player/Controls'
 import { EpisodeScreen } from '@/features/player/EpisodeScreen'
 import { MiniPlayer } from '@/features/player/MiniPlayer'
 import { PlayerProvider } from '@/features/player/PlayerProvider'
+import { SearchScreen } from '@/features/search/SearchScreen'
 import { GpuChip } from '@/features/session/SessionSheet'
 import { UpNextScreen } from '@/features/upnext/UpNextScreen'
 import { useHeightVar } from '@/hooks/useHeightVar'
 
-import { episodeFromUrl, type EpisodeRoute, episodeUrl } from './route'
+import { episodeFromUrl, type EpisodeRoute, episodeUrl, momentUrl } from './route'
 import { type Tab, TABS } from './tabs'
 import { useServerEvents } from './useServerEvents'
 
@@ -37,6 +38,8 @@ export function App() {
 function Shell() {
   const [tab, setTab] = useState<Tab>('Library')
   const [library, setLibrary] = useState<LibraryView>({ kind: 'shows' })
+  // Kept here, not in the Search tab, so a search is still there when you come back to it.
+  const [query, setQuery] = useState('')
   const { episode, openEpisode, closeEpisode } = useEpisodeRoute()
   const player = usePlayer()
   const health = useQuery(queries.health())
@@ -97,7 +100,7 @@ function Shell() {
             onBack={toShows}
           />
         ) : (
-          <Screen tab={tab} onOpenEpisode={openEpisode} />
+          <Screen tab={tab} query={query} onQuery={setQuery} onOpenEpisode={openEpisode} />
         )}
       </main>
       <div ref={dockRef} className="dock">
@@ -140,9 +143,14 @@ function useEpisodeRoute() {
     return () => window.removeEventListener('popstate', onPop)
   }, [])
 
-  const openEpisode = useCallback((id: number) => {
-    window.history.pushState({ episode: id }, '', episodeUrl(id))
-    setEpisode({ id })
+  /** Open an episode, or with `t`, a moment of it (a search result). */
+  const openEpisode = useCallback((id: number, t?: number) => {
+    window.history.pushState(
+      { episode: id },
+      '',
+      t === undefined ? episodeUrl(id) : momentUrl(id, t),
+    )
+    setEpisode(t === undefined ? { id } : { id, t })
   }, [])
 
   const closeEpisode = useCallback(() => {
@@ -179,25 +187,18 @@ function Library({
 
 function Screen({
   tab,
+  query,
+  onQuery,
   onOpenEpisode,
 }: {
   tab: Exclude<Tab, 'Library'>
-  onOpenEpisode: (id: number) => void
+  query: string
+  onQuery: (q: string) => void
+  onOpenEpisode: (id: number, t?: number) => void
 }) {
   switch (tab) {
     case 'Search':
-      return (
-        <section>
-          <input
-            className="search-box"
-            type="search"
-            aria-label="Search every transcript"
-            placeholder="Search every transcript"
-            disabled
-          />
-          <p className="hint">Search opens once episodes are transcribed.</p>
-        </section>
-      )
+      return <SearchScreen query={query} onQuery={onQuery} onOpenMoment={onOpenEpisode} />
     case 'Books':
       return (
         <section className="empty">

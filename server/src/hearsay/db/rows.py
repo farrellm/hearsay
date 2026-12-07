@@ -295,3 +295,22 @@ class WorkRow(TypedDict):
     title: str | None
     feed_title: str | None
     duration_s: float | None
+
+
+class HitDetail(TypedDict):
+    id: int
+    start: float
+    end: float
+    speaker: str | None  # the label (S0); name and guessed come from `speakers`
+    name: str | None
+    guessed: bool | None
+
+
+class HitEpisode(TypedDict):
+    id: int
+    feed_id: int
+    feed_title: str | None
+    title: str | None
+    published_at: str | None
+    duration_s: float | None
+    artwork: str | None

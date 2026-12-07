@@ -129,6 +129,9 @@ function Episode({ episode, at }: { episode: EpisodeDetail; at: number | undefin
   )
 }
 
+/** States of an episode whose transcript is in the search index. */
+const SEARCHABLE = new Set(['indexed', 'extracted'])
+
 /** The stage pills (docs/ui.md §4.1): what's done so far, or where the audio plays from. */
 function Stage({ episode }: { episode: EpisodeDetail }) {
   if (!episode.downloaded) {
@@ -140,6 +143,7 @@ function Stage({ episode }: { episode: EpisodeDetail }) {
     <>
       ✓ Downloaded
       {episode.transcript !== null && <>{'\u2003'}✓ Transcribed</>}
+      {SEARCHABLE.has(episode.state) && <>{'\u2003'}✓ Searchable</>}
     </>
   )
 }

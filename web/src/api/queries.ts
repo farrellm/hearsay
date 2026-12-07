@@ -1,7 +1,7 @@
 // Every server read the app makes, with its query key. Components use these rather than
 // writing keys by hand, so invalidation always matches.
 
-import { queryOptions } from '@tanstack/react-query'
+import { keepPreviousData, queryOptions } from '@tanstack/react-query'
 
 import { api } from './client'
 
@@ -25,4 +25,13 @@ export const queries = {
   /** The GPU chip and the Session sheet; `session` events replace it as it changes. */
   session: () => queryOptions({ queryKey: ['session'], queryFn: api.session }),
   settings: () => queryOptions({ queryKey: ['settings'], queryFn: api.settings }),
+  /** The first `limit` episodes matching `q`. While a new query loads, the last results stay
+   * up, so typing doesn't flash the list away. */
+  search: (q: string, limit: number) =>
+    queryOptions({
+      queryKey: ['search', q, limit],
+      queryFn: () => api.search(q, limit),
+      enabled: q.trim() !== '',
+      placeholderData: keepPreviousData,
+    }),
 }

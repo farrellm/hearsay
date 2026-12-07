@@ -21,6 +21,8 @@ from hearsay.db.rows import (
     FeedRow,
     FeedSummary,
     FeedUpdate,
+    HitDetail,
+    HitEpisode,
     ImageRow,
     NewTranscript,
     PlaybackRow,
@@ -591,8 +593,9 @@ class Database:
     def add_transcript(
         self, t: NewTranscript, segments: Iterable[SegmentFields], speakers: Iterable[str]
     ) -> int:
-        """Store a new transcript version and make it the current one (design.md §5.1). Call
-        inside a transaction."""
+        """Store a new transcript version and make it the current one (design.md §5.1). The
+        keyword index swaps to it with `is_current` (triggers, db/schema.py). Call inside a
+        transaction."""
         self.conn.execute(
             "UPDATE transcripts SET is_current = 0 WHERE episode_id = ? AND is_current",
             [t["episode_id"]],
@@ -645,6 +648,114 @@ class Database:
         return [
             SpeakerRow(label=r["label"], name=r["name"], guessed=bool(r["guessed"])) for r in rows
         ]
+
+    # -- keyword search (design.md §8.1) ----------------------------------------------------
+
+    def fts_count(self, match: str, cap: int) -> int:
+        """How many segments an FTS5 `match` expression matches, counting no further than
+        `cap`. Raises sqlite3.OperationalError when `match` isn't valid FTS5."""
+        row = self.conn.execute(
+            "SELECT count(*) FROM (SELECT 1 FROM segments_fts WHERE segments_fts MATCH ?"
+            " ORDER BY rowid DESC LIMIT ?)",
+            [match, cap],
+        ).fetchone()
+        n: int = row[0]
+        return n
+
+    def fts_ranked(self, match: str, limit: int = -1) -> list[int]:
+        """The segments `match` matches, best first (bm25), at most `limit` (-1: all). bm25
+        counts every match of each term first, so keep very common terms out of `match`."""
+        rows = self.conn.execute(
+            "SELECT rowid FROM segments_fts WHERE segments_fts MATCH ? ORDER BY rank LIMIT ?",
+            [match, limit],
+        )
+        return [r[0] for r in rows]
+
+    def fts_matches(self, match: str) -> set[int]:
+        """Every segment `match` matches, unranked."""
+        rows = self.conn.execute(
+            "SELECT rowid FROM segments_fts WHERE segments_fts MATCH ?", [match]
+        )
+        return {r[0] for r in rows}
+
+    def fts_newest(self, match: str, below: int | None) -> int | None:
+        """The last-stored segment `match` matches, before segment `below`."""
+        row = self.conn.execute(
+            "SELECT rowid FROM segments_fts WHERE segments_fts MATCH ? AND rowid < ?"
+            " ORDER BY rowid DESC LIMIT 1",
+            [match, below if below is not None else 2**63 - 1],
+        ).fetchone()
+        return None if row is None else int(row[0])
+
+    def fts_first(self, match: str, low: int, high: int, n: int) -> list[int]:
+        """The first `n` segments `match` matches between ids `low` and `high`."""
+        rows = self.conn.execute(
+            "SELECT rowid FROM segments_fts WHERE segments_fts MATCH ?"
+            " AND rowid BETWEEN ? AND ? ORDER BY rowid LIMIT ?",
+            [match, low, high, n],
+        )
+        return [r[0] for r in rows]
+
+    def segment_span(self, segment_id: int) -> tuple[int, int]:
+        """The first and last segment ids of the segment's transcript. A transcript's segments
+        are stored together (one statement, one writer), so its ids are a run."""
+        row = self.conn.execute(
+            "SELECT min(id), max(id) FROM segments WHERE transcript_id ="
+            " (SELECT transcript_id FROM segments WHERE id = ?)",
+            [segment_id],
+        ).fetchone()
+        return int(row[0]), int(row[1])
+
+    def hit_episodes(self, ids: list[int]) -> dict[int, int]:
+        """Each segment's episode."""
+        marks = ", ".join("?" * len(ids))
+        rows = self.conn.execute(
+            "SELECT s.id, r.episode_id FROM segments s"  # noqa: S608
+            f" JOIN transcripts r ON r.id = s.transcript_id WHERE s.id IN ({marks})",
+            ids,
+        )
+        return {r[0]: r[1] for r in rows}
+
+    def snippets(self, match: str, ids: list[int], start: str, end: str) -> dict[int, str]:
+        """Each of the segments' text around what `match` matched, at most 24 words, with
+        each match between `start` and `end`."""
+        if not ids:
+            return {}
+        marks = ", ".join("?" * len(ids))
+        rows = self.conn.execute(
+            "SELECT rowid, snippet(segments_fts, 0, ?, ?, '…', 24) FROM segments_fts"  # noqa: S608
+            f" WHERE segments_fts MATCH ? AND rowid IN ({marks})",
+            [start, end, match, *ids],
+        )
+        return {r[0]: r[1] for r in rows}
+
+    def hit_details(self, ids: list[int]) -> dict[int, HitDetail]:
+        """Where each segment is, and who says it."""
+        marks = ", ".join("?" * len(ids))
+        rows = self.conn.execute(
+            'SELECT s.id, s.start, s."end", s.speaker, k.name, k.guessed FROM segments s'  # noqa: S608
+            " LEFT JOIN speakers k ON k.transcript_id = s.transcript_id AND k.label = s.speaker"
+            f" WHERE s.id IN ({marks})",
+            ids,
+        )
+        details = {r["id"]: cast("HitDetail", dict(r)) for r in rows}
+        for d in details.values():
+            if d["guessed"] is not None:
+                d["guessed"] = bool(d["guessed"])
+        return details
+
+    def episode_cards(self, ids: list[int]) -> dict[int, HitEpisode]:
+        marks = ", ".join("?" * len(ids))
+        rows = self.conn.execute(
+            "SELECT e.id, e.feed_id, f.title AS feed_title, e.title, e.published_at,"  # noqa: S608
+            " e.duration_s, coalesce(ei.sha256, fi.sha256) AS artwork"
+            " FROM episodes e JOIN feeds f ON f.id = e.feed_id"
+            " LEFT JOIN images ei ON ei.url = e.image"
+            " LEFT JOIN images fi ON fi.url = f.image"
+            f" WHERE e.id IN ({marks})",
+            ids,
+        )
+        return {r["id"]: cast("HitEpisode", dict(r)) for r in rows}
 
     # -- settings --------------------------------------------------------------------------
 
