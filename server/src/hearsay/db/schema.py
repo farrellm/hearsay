@@ -3,7 +3,7 @@
 `PRAGMA user_version` records how many migrations a database has had. Each migration runs in
 its own transaction with the version bump, so a failed one leaves the database as it was.
 Never edit a migration that has shipped: append a new one. Tables that later phases need
-(sqlite-vec chunks, items and entities) arrive as their own migrations then.
+(items and entities) arrive as their own migrations then.
 """
 
 import sqlite3
@@ -253,6 +253,37 @@ MIGRATIONS: tuple[str, ...] = (
     UPDATE episodes SET state = 'indexed'
     WHERE state = 'transcribed'
         AND EXISTS (SELECT 1 FROM transcripts r WHERE r.episode_id = episodes.id AND r.is_current);
+    """,
+    # 7: M3.2 semantic search: chunks of the current transcripts and their embeddings (design.md
+    # §5.2, §7.2), searched in memory (hearsay.search.vectors). The index stage makes them, in
+    # the background for the transcripts already stored; until then those episodes are
+    # transcribed, not yet searchable.
+    """
+    -- 45-60 s of a current transcript (segments `first`..`last`), as the embedder read it,
+    -- and its embedding: float32, unit length, from `model` (id@revision). A transcript that
+    -- stops being current loses its chunks; the index stage makes the new one's.
+    CREATE TABLE chunks (
+        id INTEGER PRIMARY KEY,
+        transcript_id INTEGER NOT NULL REFERENCES transcripts (id) ON DELETE CASCADE,
+        first INTEGER NOT NULL,
+        last INTEGER NOT NULL,
+        start REAL NOT NULL,
+        "end" REAL NOT NULL,
+        text TEXT NOT NULL,
+        model TEXT NOT NULL,
+        embedding BLOB NOT NULL
+    );
+    CREATE INDEX chunks_transcript ON chunks (transcript_id, model);
+    -- What semantic search loads, model by model (hearsay.search.vectors).
+    CREATE INDEX chunks_model ON chunks (model, id);
+
+    CREATE TRIGGER transcripts_chunks_switch AFTER UPDATE OF is_current ON transcripts
+    WHEN old.is_current AND NOT new.is_current
+    BEGIN
+        DELETE FROM chunks WHERE transcript_id = new.id;
+    END;
+
+    UPDATE episodes SET state = 'transcribed' WHERE state = 'indexed';
     """,
 )
 

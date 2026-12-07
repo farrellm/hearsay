@@ -47,8 +47,8 @@ export interface Health {
 
 export type Policy = 'auto' | 'manual'
 type TaskStatus = 'pending' | 'running' | 'done' | 'error'
-/** A pipeline stage (design.md §3); later phases add index and extract. */
-export type Stage = 'download' | 'prepare' | 'transcribe'
+/** A pipeline stage (design.md §3); Phase 4 adds extract. */
+export type Stage = 'download' | 'prepare' | 'transcribe' | 'index'
 
 /** A show in the Library list. */
 export interface FeedSummary {

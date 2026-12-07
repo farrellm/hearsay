@@ -20,6 +20,9 @@ from hearsay.gpu.session import SessionManager
 from hearsay.gpu.worker_client import WorkerClient
 from hearsay.media.download import AudioStore
 from hearsay.media.images import ImageCache
+from hearsay.search.embedder import Embedder, OnnxEmbedder
+from hearsay.search.index import Indexes
+from hearsay.search.vectors import VectorIndex
 from hearsay.tasks import Downloads, Prepares
 from hearsay.transcripts import TranscriptStore
 
@@ -39,6 +42,9 @@ class Services:
     budget: Budget
     sessions: SessionManager
     transcriber: Transcriber
+    embedder: Embedder
+    indexes: Indexes
+    vectors: VectorIndex
     # Run the poller, the stage runners and the GPU scheduler (tests drive them themselves).
     background: bool = True
     _tasks: list[asyncio.Task[None]] = field(default_factory=list)
@@ -53,6 +59,7 @@ class Services:
             self.downloads.run,
             self.prepares.run,
             self.transcriber.run,
+            self.indexes.run,
         ):
             self._tasks.append(asyncio.create_task(runner()))
 
@@ -76,6 +83,7 @@ def build_services(  # noqa: PLR0913 - tests replace the outside world, piece by
     colab: Colab | None = None,
     tunnel_factory: Callable[[], Tunnel] | None = None,
     worker_factory: Callable[[Tunnel], WorkerClient] | None = None,
+    embedder: Embedder | None = None,
 ) -> Services:
     config.data_dir.mkdir(parents=True, exist_ok=True)
     db = Database(config.db_path)
@@ -128,7 +136,11 @@ def build_services(  # noqa: PLR0913 - tests replace the outside world, piece by
     transcriber = Transcriber(
         config, db, sessions, audio, transcripts, budget, bus, queued, changed
     )
-    wake.extend([downloads.wake, prepares.wake, transcriber.wake, transcriber.announce])
+    embedder = embedder or OnnxEmbedder()
+    indexes = Indexes(db, embedder, queued, changed)
+    wake.extend(
+        [downloads.wake, prepares.wake, transcriber.wake, indexes.wake, transcriber.announce]
+    )
     return Services(
         config=config,
         db=db,
@@ -143,5 +155,8 @@ def build_services(  # noqa: PLR0913 - tests replace the outside world, piece by
         budget=budget,
         sessions=sessions,
         transcriber=transcriber,
+        embedder=embedder,
+        indexes=indexes,
+        vectors=VectorIndex(db, embedder.model),
         background=background,
     )

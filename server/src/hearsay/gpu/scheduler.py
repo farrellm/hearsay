@@ -39,7 +39,7 @@ from hearsay.gpu.budget import Budget
 from hearsay.gpu.session import INBOX, SessionError, SessionManager
 from hearsay.gpu.worker_client import WorkerError, WorkerUnreachableError
 from hearsay.media.download import AudioStore
-from hearsay.tasks import DOWNLOAD, PREPARE, TRANSCRIBE, Priority, retry_at
+from hearsay.tasks import DOWNLOAD, INDEX, PREPARE, TRANSCRIBE, Priority, retry_at
 from hearsay.transcripts import TranscriptStore
 from hearsay_worker.spec import JobInfo, Stage, TranscribeRequest, Transcript
 
@@ -630,10 +630,13 @@ class Transcriber:
         )
         with self.db.transaction():
             self.db.finish_task(task["id"], input_ref=sha)
-            # Stored with its keyword index, so it's searchable at once (design.md §3).
-            self.db.update_episode(episode_id, state="indexed", error=None)
+            # Stored with its keyword index, so keyword search finds it at once; the index
+            # stage adds it to semantic search, which makes it Searchable (design.md §3).
+            self.db.update_episode(episode_id, state="transcribed", error=None)
+            self.db.enqueue(episode_id, INDEX, current["priority"], again=True)
             if self.sessions.session is not None:
                 self.db.add_session_audio(self.sessions.session["id"], transcript.duration_s / 60)
+        self.queued()
         # The prepared copy's work is done (design.md §7.1).
         await asyncio.to_thread(local.unlink, missing_ok=True)
         log.info(

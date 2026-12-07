@@ -633,8 +633,12 @@ dependencies = [
     { name = "feedparser" },
     { name = "hearsay-worker" },
     { name = "httpx2" },
+    { name = "huggingface-hub" },
+    { name = "numpy" },
+    { name = "onnxruntime" },
     { name = "pillow" },
     { name = "pydantic" },
+    { name = "tokenizers" },
     { name = "uvicorn", extra = ["standard"] },
 ]
 
@@ -646,8 +650,12 @@ requires-dist = [
     { name = "feedparser", specifier = ">=6.0.14" },
     { name = "hearsay-worker", editable = "worker" },
     { name = "httpx2", specifier = ">=2.16.0" },
+    { name = "huggingface-hub", specifier = ">=2.5.0" },
+    { name = "numpy", specifier = ">=2.5.5" },
+    { name = "onnxruntime", specifier = ">=1.32.0" },
     { name = "pillow", specifier = ">=13.0.0" },
     { name = "pydantic", specifier = ">=2.11" },
+    { name = "tokenizers", specifier = ">=0.23.3" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.54" },
 ]
 

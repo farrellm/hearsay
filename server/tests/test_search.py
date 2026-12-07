@@ -138,7 +138,8 @@ def test_migration_indexes_the_transcripts_already_stored(
     assert titles(db, "new") == ["Done"]
     assert titles(db, "old") == []
     states = dict(db.conn.execute("SELECT title, state FROM episodes").fetchall())
-    assert states == {"Done": "indexed", "Waiting": "prepared"}
+    # Searchable once the index stage has embedded it (migration 7, M3.2).
+    assert states == {"Done": "transcribed", "Waiting": "prepared"}
     integrity(db)
 
 

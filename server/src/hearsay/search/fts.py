@@ -14,22 +14,27 @@ every term is that common the most recently transcribed episodes come first inst
 
 import re
 import sqlite3
-from typing import Literal, TypedDict
+from typing import TypedDict
 
-from hearsay.db import Database, HitDetail, HitEpisode
+from hearsay.db import Database
+from hearsay.search.results import (
+    MOMENTS_PER_EPISODE,
+    EpisodeResult,
+    Order,
+    Results,
+    SnippetPart,
+    moment,
+)
 
 COMMON = 5000
 # How many of the best segments are grouped into episodes. Past this, results aren't worth
 # paging through: the episodes that follow would be ranked on scraps.
 CANDIDATES = 1000
-MOMENTS_PER_EPISODE = 3
 
 # The snippet's match markers: control characters, which no transcript holds.
 _START, _END = "\x02", "\x03"
 # A phrase (closed or not, maybe a prefix), or a run of anything else.
 _TOKEN = re.compile(r'-?"[^"]*(?:"\*?|$)|\S+')
-
-Order = Literal["best", "newest"]
 
 
 class Expression(TypedDict):
@@ -75,37 +80,6 @@ def _quote(term: str) -> str | None:
     return phrase + "*" if prefix else phrase
 
 
-class SnippetPart(TypedDict):
-    text: str
-    hit: bool  # a word the query matched
-
-
-class Speaker(TypedDict):
-    label: str
-    name: str | None
-    guessed: bool
-
-
-class Moment(TypedDict):
-    start: float
-    end: float
-    speaker: Speaker | None
-    snippet: list[SnippetPart]
-
-
-class EpisodeResult(HitEpisode):
-    moments: list[Moment]
-
-
-class Results(TypedDict):
-    query: str
-    # best: by relevance; newest: every term is so common that the most recently transcribed
-    # episodes come first.
-    order: Order
-    episodes: list[EpisodeResult]
-    more: bool  # there are episodes past `offset + limit`
-
-
 def keyword_search(db: Database, query: str, limit: int = 20, offset: int = 0) -> Results:
     """Episodes whose segments match `query`, the best match first, each with its best few
     moments in the order they're heard."""
@@ -125,7 +99,9 @@ def keyword_search(db: Database, query: str, limit: int = 20, offset: int = 0) -
     cards = db.episode_cards([e for e, _ in page]) if page else {}
     episodes: list[EpisodeResult] = []
     for episode_id, hits in page:
-        moments = [_moment(details[i], snippets.get(i, "")) for i in hits if i in details]
+        moments = [
+            moment(details[i], split_snippet(snippets.get(i, ""))) for i in hits if i in details
+        ]
         moments.sort(key=lambda m: m["start"])
         episodes.append(EpisodeResult(**cards[episode_id], moments=moments))
     return Results(query=query, order=order, episodes=episodes, more=len(groups) > offset + limit)
@@ -189,18 +165,6 @@ def _newest(db: Database, match: str, want: int) -> list[tuple[int, list[int]]]:
         groups.append((db.hit_episodes([last])[last], hits))
         below = low
     return groups
-
-
-def _moment(detail: HitDetail, snippet: str) -> Moment:
-    label = detail["speaker"]
-    speaker = (
-        None
-        if label is None
-        else Speaker(label=label, name=detail["name"], guessed=bool(detail["guessed"]))
-    )
-    return Moment(
-        start=detail["start"], end=detail["end"], speaker=speaker, snippet=split_snippet(snippet)
-    )
 
 
 def split_snippet(snippet: str) -> list[SnippetPart]:

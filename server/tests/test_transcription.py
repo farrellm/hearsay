@@ -18,7 +18,7 @@ from hearsay.gpu.bundle import build_bundle
 from hearsay.gpu.session import INSTALL
 from hearsay.media.ffmpeg import prepare_audio
 from hearsay.services import Services
-from hearsay.tasks import BACKOFF, DOWNLOAD, PREPARE, TRANSCRIBE, Priority, process
+from hearsay.tasks import BACKOFF, DOWNLOAD, INDEX, PREPARE, TRANSCRIBE, Priority, process
 from hearsay_worker.spec import Engine, Segment, Transcript, Word
 
 from .conftest import Audio, FakeWeb, svc
@@ -107,10 +107,12 @@ async def test_transcribe_now_runs_end_to_end(gpu: Gpu, mp3: bytes) -> None:
             DOWNLOAD: ("done", Priority.NOW),
             PREPARE: ("done", Priority.NOW),
             TRANSCRIBE: ("done", Priority.NOW),
+            INDEX: ("done", Priority.NOW),  # embedded for semantic search, on the server
         }
         transcript = s.db.current_transcript(ep)
         assert transcript is not None
         assert transcript["version"] == 1
+        assert s.db.conn.execute("SELECT count(*) FROM chunks").fetchone()[0] > 0
         assert transcript["language"] == "en"
         assert transcript["word_count"] == 7
         assert json.loads(transcript["engine"])["asr"] == "stub/asr"

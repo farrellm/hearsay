@@ -13,6 +13,9 @@ from pathlib import Path
 from typing import Any, Unpack, cast
 
 from hearsay.db.rows import (
+    ChunkFields,
+    ChunkHit,
+    ChunkSegment,
     EpisodeDetail,
     EpisodeFields,
     EpisodeRow,
@@ -756,6 +759,80 @@ class Database:
             ids,
         )
         return {r["id"]: cast("HitEpisode", dict(r)) for r in rows}
+
+    # -- semantic search (design.md §5.2, §8.1) ---------------------------------------------
+
+    def replace_chunks(self, transcript_id: int, model: str, chunks: Iterable[ChunkFields]) -> None:
+        """Make `chunks` the transcript's embedded chunks, in place of any it had. Call inside
+        a transaction."""
+        self.conn.execute("DELETE FROM chunks WHERE transcript_id = ?", [transcript_id])
+        self.conn.executemany(
+            'INSERT INTO chunks (transcript_id, first, last, start, "end", text, model, embedding)'
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                (
+                    transcript_id,
+                    c["first"],
+                    c["last"],
+                    c["start"],
+                    c["end"],
+                    c["text"],
+                    model,
+                    c["embedding"],
+                )
+                for c in chunks
+            ],
+        )
+
+    def unembedded(self, model: str) -> list[int]:
+        """Episodes whose current transcript has segments but no chunks embedded by `model`:
+        new to the index stage, or embedded by a model since replaced."""
+        rows = self.conn.execute(
+            """
+            SELECT r.episode_id FROM transcripts r
+            WHERE r.is_current
+                AND EXISTS (SELECT 1 FROM segments s WHERE s.transcript_id = r.id)
+                AND NOT EXISTS (
+                    SELECT 1 FROM chunks c WHERE c.transcript_id = r.id AND c.model = ?)
+            ORDER BY r.id DESC
+            """,
+            [model],
+        )
+        return [r[0] for r in rows]
+
+    def chunk_stamp(self, model: str) -> tuple[int, int]:
+        """How many chunks `model` embedded, and the newest one's id (0 if none)."""
+        row = self.conn.execute(
+            "SELECT count(*), coalesce(max(id), 0) FROM chunks WHERE model = ?", [model]
+        ).fetchone()
+        return int(row[0]), int(row[1])
+
+    def chunk_vectors(self, model: str, after: int = 0) -> list[tuple[int, bytes]]:
+        """The embeddings `model` made, of chunks newer than id `after`, in id order."""
+        rows = self.conn.execute(
+            "SELECT id, embedding FROM chunks WHERE model = ? AND id > ? ORDER BY id",
+            [model, after],
+        )
+        return [(r[0], r[1]) for r in rows]
+
+    def chunk_hits(self, ids: list[int]) -> dict[int, ChunkHit]:
+        """Where each chunk is."""
+        marks = ", ".join("?" * len(ids))
+        rows = self.conn.execute(
+            'SELECT c.id, r.episode_id, c.transcript_id, c.first, c.last, c.start, c."end"'  # noqa: S608
+            " FROM chunks c JOIN transcripts r ON r.id = c.transcript_id"
+            f" WHERE c.id IN ({marks})",
+            ids,
+        )
+        return {r["id"]: cast("ChunkHit", dict(r)) for r in rows}
+
+    def chunk_segments(self, transcript_id: int, first: int, last: int) -> list[ChunkSegment]:
+        rows = self.conn.execute(
+            'SELECT id, i, start, "end", text FROM segments'
+            " WHERE transcript_id = ? AND i BETWEEN ? AND ? ORDER BY i",
+            [transcript_id, first, last],
+        )
+        return _rows(rows, ChunkSegment)
 
     # -- settings --------------------------------------------------------------------------
 

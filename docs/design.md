@@ -30,7 +30,12 @@ is done: on a synthetic 1,000 h library (1M segments, Zipf-distributed words;
 `server/bench/keyword_search.py`), exact phrases taken from the library all found matches,
 at p95 31 ms, and every query kind (very common words, prefixes, exclusions) stayed
 under 35 ms p95. On a copy of the real library (45 episodes, 58 h), 240 random four-word
-quotes all found their episode, at p95 5 ms.
+quotes all found their episode, at p95 5 ms. M3.2 (semantic search) is done: the M0.5 query set,
+indexed by the real index stage and CPU embedder (ONNX Runtime, no torch), reached recall@10
+0.97 (31/32), as in the spike, with the right episode first for 31; queries embed in 10 ms.
+Indexing the real library took 8.5 s of CPU per audio hour. At 70k chunks (the real library
+padded with its segments' embeddings) a search takes p50 25 ms, p95 43 ms. It's served by
+`/api/search?mode=meaning`; the mode toggle in the Search tab comes with M3.3.
 
 ## 1. Overview
 
@@ -80,7 +85,7 @@ and stops the session.
 └──────────────────┘                           │ • feed poller, downloader    │ ◀─────────────────────────▶ │   127.0.0.1:8765)          │
                                                │ • work queue + GPU scheduler │  scp audio up, JSON down    │ • ASR + alignment +        │
                                                │ • session manager (colabkit) │                             │   diarization              │
-                                               │ • FTS5 + sqlite-vec index    │                             │ • embedder (later)         │
+                                               │ • FTS5 + vector index        │                             │ • embedder (later)         │
                                                │ • query embedder (CPU)       │                             │ • LLM (vLLM), optional     │
                                                │ • LLM client (Claude API),   │                             └────────────────────────────┘
                                                │   optional                   │ ── HTTPS ──▶ podcast hosts, Open Library
@@ -133,8 +138,9 @@ discovered ─▶ downloaded ─▶ prepared ─▶ transcribed ─▶ indexed �
      original. ffmpeg's decode handles MP3 encoder delay and Opus pre-skip. Phase 0 measured
      the offset on 6 MP3s and 3 AACs (up to 3.7 h) at under 0.1 ms, with no drift.
 4. **Transcribe** (GPU). Upload the prepared file and get back a transcript JSON (§5.1).
-5. **Index** (server). Write segments into SQLite and FTS5. Write embedding chunks into
-   sqlite-vec.
+5. **Index** (server). Segments go into SQLite and FTS5 as the transcript is stored, so
+   keyword search finds it at once. The index stage then embeds its chunks on the CPU (§5.2)
+   and stores them in `chunks`, which makes the episode Searchable.
 6. **Extract** (LLM). Run the extraction prompts (§6), store the items, and resolve books
    against Open Library.
 
@@ -418,7 +424,7 @@ for ASR only.
 
 ```
 data/
-  hearsay.db                       SQLite (WAL): metadata, FTS5, sqlite-vec
+  hearsay.db                       SQLite (WAL): metadata, FTS5, chunk embeddings
   audio/ab/abcdef….mp3             originals, content-addressed by sha256
   audio/.partial/<episode_id>.part downloads in progress (+ .json: URL, validators, length)
   prepared/ab/abcdef….opus         16 kHz mono, for the GPU; deleted once transcribed
@@ -448,12 +454,14 @@ data/
   `current_segments` (the current versions' segments). Tokenizer
   `porter unicode61 remove_diacritics 2`, with a prefix index for 2 and 3 characters. Only the
   current transcript version's segments are in the index. Switching `is_current` deletes the
-  old version's rows from `segments_fts` and `chunks_vec` and inserts the new ones, in one
-  transaction; triggers keep the FTS5 side in step with every change to `is_current`, new
+  old version's rows from `segments_fts` and inserts the new ones, in one transaction (and
+  deletes its `chunks`, which the index stage makes for the new version); triggers keep the FTS5 side in step with every change to `is_current`, new
   segments, and deletes (a cascade from an unsubscribed show included). Older versions keep
   their `segments` rows, but are never searched.
-- **`chunks`**: id, transcript_id, start, end, text. **`chunks_vec`**: a sqlite-vec `vec0`
-  table holding (chunk_id, embedding), along with the model id.
+- **`chunks`**: id, transcript_id, first, last (its segments' `i`), start, end, text (as
+  embedded), model (id@revision), embedding (float32, unit length). Only current transcripts
+  have chunks. Semantic search keeps the current model's embeddings in one matrix in memory
+  (`search/vectors.py`), refreshed as chunks are added or removed (§8.3).
 - **`speakers`**: transcript_id, label (`S0`), name (yours or guessed), guessed (bool).
   Labels are not stable across transcript versions (§5.1).
 - **`items`**: id, episode_id, transcript_id, kind, data (JSON), t, quote, entity_id?,
@@ -496,8 +504,9 @@ One box. Every query runs two retrievals and fuses the results:
      first, each with its first few matches, and the Search tab says so.
    - FTS5 stems a prefix too, so a prefix ending in "y" can miss (`play*` is `plai*`, which
      doesn't match "player"). Rare enough to leave.
-2. **Semantic:** embed the query on the CPU and take the top-k chunks by cosine similarity in
-   sqlite-vec.
+2. **Semantic:** embed the query on the CPU and take the top-k chunks by cosine similarity,
+   by an exhaustive search of the embeddings in memory. Each chunk's moment is the segment
+   in it that shares the most words with the query, or its first segment.
 3. **Fusion:** reciprocal rank fusion (k = 60). Each fused hit points at an episode and a time
    range. A segment hit inside a chunk hit merges into one result.
 4. **Grouping:** results are grouped by episode (best hit first), with up to 3 moments per
@@ -517,8 +526,13 @@ Filters: show, date range, speaker name, and "has items of kind X". A **mode tog
 ### 8.3 Performance targets
 
 For a library of 1,000 hours (about 1M segments and 70k chunks): keyword under 50 ms, CPU
-query embedding under 150 ms, vector search under 50 ms. Brute-force `vec0` is fine at this
-size. Revisit quantized or ANN indexes past about 1M chunks.
+query embedding under 150 ms, vector search under 50 ms. Measured (M3.2,
+`server/bench/semantic_search.py`): query embedding 10 ms; the 200 nearest of 70k chunks at
+p50 25 ms, p95 43 ms, as a numpy matrix-vector product over 107 MB held in memory (loading it
+takes about 0.5 s). sqlite-vec's `vec0` was the plan, but its exhaustive scan took 75-95 ms
+over float32 vectors at that size, and 100-200 ms with one-bit vectors and rescoring, so
+`chunks` stores the vectors and the server searches them itself. Revisit quantized or ANN
+indexes past about 1M chunks.
 
 ### 8.4 Real-time factor
 
@@ -626,8 +640,8 @@ The visual design, screen layouts and interaction details are in [ui.md](ui.md).
 - Config lives in `hearsay.toml`: data dir, `colab` binary and auth mode, SSH key path, HF
   token, Anthropic API key (optional), VAPID keys, budget, and scheduler thresholds.
 - Host dependencies: `ffmpeg`/`ffprobe`, OpenSSH, the `colab` CLI (`uv tool install
-  google-colab-cli`), and the embedding model weights (downloaded on first run, about
-  0.5–1.2 GB).
+  google-colab-cli`), and the embedding model's ONNX weights (downloaded into the Hugging
+  Face cache at first use, about 130 MB).
 - colabkit is a git dependency pinned to a release tag (`[tool.uv.sources]`, `git` + `tag`),
   as in Degas; Renovate bumps the tag and `uv.lock` together (a tarball URL is invisible to
   it). Changes to the CLI wrapper or the tunnel go to colabkit, then the tag is bumped.
@@ -744,7 +758,7 @@ A plain podcast app, with no GPU work.
   the Search tab, with each result opening the player at its timestamp.
   *Done when:* exact-phrase queries find known moments, with p95 under 50 ms on a synthetic
   1,000 h library.
-- **M3.2 Semantic search.** The chunker, the CPU embedder, sqlite-vec, embedding of existing
+- **M3.2 Semantic search.** The chunker, the CPU embedder, the vector index, embedding of existing
   transcripts in the background, and re-embedding when the model changes. All of it runs on
   the CPU (§5.2).
   *Done when:* the M0.5 query set reaches the recall measured in the spike.

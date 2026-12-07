@@ -34,6 +34,7 @@ from hearsay_worker.pipeline import (
 )
 
 from .conftest import FakeWeb
+from .embed_fakes import FakeEmbedder
 
 
 class FakeColab:
@@ -301,6 +302,7 @@ class Gpu:
             colab=self.colab,
             tunnel_factory=self.tunnel,
             worker_factory=self.worker,
+            embedder=FakeEmbedder(),
         )
         svc.sessions.iv = FastSession()
         svc.transcriber.iv = FastScheduler()

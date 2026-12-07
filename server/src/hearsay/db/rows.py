@@ -314,3 +314,32 @@ class HitEpisode(TypedDict):
     published_at: str | None
     duration_s: float | None
     artwork: str | None
+
+
+class ChunkFields(TypedDict):
+    """A chunk of a transcript to store, with its embedding (design.md §5.2)."""
+
+    first: int  # its segments' `i`, first to last
+    last: int
+    start: float
+    end: float
+    text: str  # what the embedder read
+    embedding: bytes  # float32, unit length
+
+
+class ChunkHit(TypedDict):
+    id: int
+    episode_id: int
+    transcript_id: int
+    first: int
+    last: int
+    start: float
+    end: float
+
+
+class ChunkSegment(TypedDict):
+    id: int
+    i: int
+    start: float
+    end: float
+    text: str

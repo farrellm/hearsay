@@ -2,6 +2,9 @@
 
 from hearsay.db.database import UP_NEXT_PRIORITY, Database, now
 from hearsay.db.rows import (
+    ChunkFields,
+    ChunkHit,
+    ChunkSegment,
     EpisodeDetail,
     EpisodeFields,
     EpisodeRow,
@@ -28,6 +31,9 @@ from hearsay.db.schema import SCHEMA_VERSION
 __all__ = [
     "SCHEMA_VERSION",
     "UP_NEXT_PRIORITY",
+    "ChunkFields",
+    "ChunkHit",
+    "ChunkSegment",
     "Database",
     "EpisodeDetail",
     "EpisodeFields",

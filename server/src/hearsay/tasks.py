@@ -9,7 +9,7 @@ stopped is pending again at the next start, so the work is redone, never done tw
 A finished stage queues the next one at its own priority, so Transcribe now carries through
 download, prepare and transcribe. An episode in Up Next runs at least at Up Next's priority
 (the queries raise it; it isn't stored). The server runs download and prepare here; the GPU stage
-(transcribe) is claimed by `hearsay.gpu.scheduler`.
+(transcribe) is claimed by `hearsay.gpu.scheduler`, and index by `hearsay.search.index`.
 """
 
 import asyncio
@@ -30,6 +30,7 @@ log = logging.getLogger(__name__)
 DOWNLOAD = "download"
 PREPARE = "prepare"
 TRANSCRIBE = "transcribe"
+INDEX = "index"
 
 # Waits before each retry; a task fails for good after one more failure than there are waits.
 BACKOFF = (

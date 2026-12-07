@@ -153,6 +153,7 @@ const FAILED: Record<NonNullable<EpisodeDetail['stage']>, string> = {
   download: 'Download failed',
   prepare: "Couldn't prepare the audio",
   transcribe: 'Transcription failed',
+  index: "Couldn't make it searchable",
 }
 
 /** Where an episode without a transcript is (docs/ui.md §4.1, "Episode not yet

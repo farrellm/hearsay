@@ -15,6 +15,8 @@ from hearsay.app import create_app
 from hearsay.config import Config
 from hearsay.services import Services, build_services
 
+from .embed_fakes import FakeEmbedder
+
 Route = Callable[[httpx2.Request], httpx2.Response]
 
 
@@ -169,7 +171,7 @@ def web() -> FakeWeb:
 @pytest.fixture
 def client(config: Config, web: FakeWeb) -> Iterator[TestClient]:
     def services(c: Config) -> Services:
-        return build_services(c, web.client(), background=False)
+        return build_services(c, web.client(), background=False, embedder=FakeEmbedder())
 
     with TestClient(create_app(config, services)) as c:
         yield c
