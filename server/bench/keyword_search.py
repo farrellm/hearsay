@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 
 from hearsay.db import Database, NewTranscript, SegmentFields, now
-from hearsay.search.fts import keyword_search
+from hearsay.search.fusion import keyword_search
 
 SEGMENTS_PER_HOUR = 1000  # design.md §8.3: 1,000 h is about 1M segments
 EPISODE_HOURS = 1

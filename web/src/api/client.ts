@@ -358,6 +358,33 @@ export interface SearchResults {
   more: boolean
 }
 
+/** How a search finds moments (docs/design.md §8.1): by its words and meaning, fused; by its
+ * words alone; or by meaning alone. */
+export type SearchMode = 'both' | 'exact' | 'meaning'
+
+/** What a search is narrowed to. Dates are `YYYY-MM-DD`, both days included; `speaker` is a
+ * name given to a speaker. */
+export interface SearchFilters {
+  feed?: number | undefined
+  from?: string | undefined
+  to?: string | undefined
+  speaker?: string | undefined
+}
+
+export interface SearchRequest {
+  q: string
+  mode: SearchMode
+  filters: SearchFilters
+}
+
+function searchQuery({ q, mode, filters }: SearchRequest, limit: number): string {
+  const params = new URLSearchParams({ q, mode, limit: String(limit) })
+  for (const [key, value] of Object.entries(filters)) {
+    if (value !== undefined && value !== '') params.set(key, String(value))
+  }
+  return params.toString()
+}
+
 export const api = {
   health: () => request<Health>('GET', '/health'),
   feeds: () => request<FeedSummary[]>('GET', '/feeds'),
@@ -388,8 +415,9 @@ export const api = {
   queue: () => request<QueueItem[]>('GET', '/queue'),
   setQueue: (episodeIds: number[]) =>
     request<QueueItem[]>('PUT', '/queue', { episode_ids: episodeIds }),
-  search: (q: string, limit: number) =>
-    request<SearchResults>('GET', `/search?${new URLSearchParams({ q, limit: String(limit) })}`),
+  search: (search: SearchRequest, limit: number) =>
+    request<SearchResults>('GET', `/search?${searchQuery(search, limit)}`),
+  speakers: () => request<string[]>('GET', '/speakers'),
 }
 
 /** Save the place as the page goes away: a beacon outlives the page, where fetch may not. */

@@ -12,7 +12,8 @@ from fastapi.testclient import TestClient
 from hearsay.db import Database, NewTranscript, SegmentFields, now
 from hearsay.db.schema import MIGRATIONS, migrate
 from hearsay.search import fts
-from hearsay.search.fts import keyword_search, match_expressions, split_snippet
+from hearsay.search.fts import match_expressions, split_snippet
+from hearsay.search.fusion import keyword_search
 
 from .conftest import svc
 

@@ -130,3 +130,80 @@
   text-align: left;
   cursor: pointer;
 }
+
+/* The mode toggle and the Filters button, under the box. */
+.search-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 12px;
+}
+
+/* A segmented control: one rounded track, the chosen segment in pen. */
+.segmented {
+  display: inline-flex;
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+}
+
+.segmented button {
+  min-width: 44px;
+  min-height: 36px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--ink);
+  font-size: var(--t-sm);
+  line-height: var(--t-sm-lh);
+  cursor: pointer;
+}
+
+.segmented button[aria-pressed='true'] {
+  background: var(--pen);
+  color: var(--paper);
+  font-weight: 700;
+}
+
+/* Active filters, each removable. */
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chip {
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--pen);
+  border-radius: 999px;
+  background: none;
+  color: var(--pen);
+  font-size: var(--t-sm);
+  line-height: var(--t-sm-lh);
+  cursor: pointer;
+}
+
+.no-results .btn {
+  margin-top: 16px;
+}
+
+.filters {
+  display: grid;
+  gap: 16px;
+}
+
+.filters .field select,
+.filters .field input {
+  width: 100%;
+}
+
+.filter-dates {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}

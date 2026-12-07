@@ -3,7 +3,7 @@
 
 import { keepPreviousData, queryOptions } from '@tanstack/react-query'
 
-import { api } from './client'
+import { api, type SearchRequest } from './client'
 
 export const queries = {
   health: () =>
@@ -25,13 +25,15 @@ export const queries = {
   /** The GPU chip and the Session sheet; `session` events replace it as it changes. */
   session: () => queryOptions({ queryKey: ['session'], queryFn: api.session }),
   settings: () => queryOptions({ queryKey: ['settings'], queryFn: api.settings }),
-  /** The first `limit` episodes matching `q`. While a new query loads, the last results stay
-   * up, so typing doesn't flash the list away. */
-  search: (q: string, limit: number) =>
+  /** The first `limit` episodes matching a search. While a new one loads, the last results
+   * stay up, so typing doesn't flash the list away. */
+  search: (search: SearchRequest, limit: number) =>
     queryOptions({
-      queryKey: ['search', q, limit],
-      queryFn: () => api.search(q, limit),
-      enabled: q.trim() !== '',
+      queryKey: ['search', search, limit],
+      queryFn: () => api.search(search, limit),
+      enabled: search.q.trim() !== '',
       placeholderData: keepPreviousData,
     }),
+  /** The names given to speakers, for the speaker filter. */
+  speakers: () => queryOptions({ queryKey: ['speakers'], queryFn: api.speakers }),
 }

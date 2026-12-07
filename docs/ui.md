@@ -294,11 +294,16 @@ show's web page."
   button on it. If something else is playing, it keeps playing until you press that button, so
   browsing results never interrupts what you're listening to. If nothing is playing, the
   episode is loaded there, paused.
-- Filters (a sheet): show, date range, speaker, "mentions a book". Active filters appear as
-  removable chips below the mode toggle.
+- The mode toggle starts on Both, and it and the filters stay as you left them when you come
+  back from an episode.
+- Filters (a sheet): show, date range, speaker, "mentions a book". Each change applies at once.
+  Active filters appear as removable chips below the mode toggle (one for the date range:
+  "Oct 1 – Oct 31", "Since Oct 1"). The speaker list holds the names you've given speakers;
+  with none yet, it's disabled and says "No speaker has a name yet."
 - Recent searches are listed under the empty box.
 - **No results.** "Nothing matched 'grid storag'." If the mode is Exact: "Try Meaning to
-  find related passages." If filters are on: "Remove filters" as a button.
+  find related passages", where Meaning switches the mode. If filters are on: "Remove filters"
+  as a button.
 
 ### 4.4 Books (and Media, People)
 

@@ -34,8 +34,16 @@ quotes all found their episode, at p95 5 ms. M3.2 (semantic search) is done: the
 indexed by the real index stage and CPU embedder (ONNX Runtime, no torch), reached recall@10
 0.97 (31/32), as in the spike, with the right episode first for 31; queries embed in 10 ms.
 Indexing the real library took 8.5 s of CPU per audio hour. At 70k chunks (the real library
-padded with its segments' embeddings) a search takes p50 25 ms, p95 43 ms. It's served by
-`/api/search?mode=meaning`; the mode toggle in the Search tab comes with M3.3.
+padded with its segments' embeddings) a search takes p50 25 ms, p95 43 ms. M3.3 (fusion and
+filters) is done: Both is the default, with the mode toggle, and the show, date and speaker
+filters (`server/bench/search_modes.py`). On the M0.5 paraphrases Both reached Meaning's
+recall@10 of 0.97 (Exact: 0.00). On 40 four-word quotes from the same transcripts it reached
+Exact's 1.00 (Meaning: 0.35), and 200 quotes gave the same. That needed one rule beyond plain
+fusion: segments holding the query word for word rank first. Without it Both reached only 0.95
+on the quotes, since a chunk the two lists agreed on outranked the quote's own line. At
+1,000 h every keyword query kind stayed under 35 ms p95, and filtered ones under 40 ms. No
+speaker has a name until M6.1, so until then the speaker filter has nothing to offer. The
+"has items of kind X" filter comes with Phase 4.
 
 ## 1. Overview
 
@@ -504,17 +512,26 @@ One box. Every query runs two retrievals and fuses the results:
      first, each with its first few matches, and the Search tab says so.
    - FTS5 stems a prefix too, so a prefix ending in "y" can miss (`play*` is `plai*`, which
      doesn't match "player"). Rare enough to leave.
+   - **Quotes.** What you type is often a half-remembered quote (ui.md §4.3). Segments
+     holding a query of plain words word for word, in order, rank ahead of the other matches,
+     in Exact and in Both.
 2. **Semantic:** embed the query on the CPU and take the top-k chunks by cosine similarity,
    by an exhaustive search of the embeddings in memory. Each chunk's moment is the segment
    in it that shares the most words with the query, or its first segment.
 3. **Fusion:** reciprocal rank fusion (k = 60). Each fused hit points at an episode and a time
-   range. A segment hit inside a chunk hit merges into one result.
+   range. A segment hit inside a chunk hit merges into one result: the chunk gets the
+   keyword rank of its best segment, and that segment, underlined, is its moment. A hit
+   holding a quote (above) comes first, since a chunk both lists agree on is weaker evidence
+   than the quote's own line. When every word is common, keyword search lists the newest
+   episodes (above) and Both does the same, without embedding the query.
 4. **Grouping:** results are grouped by episode (best hit first), with up to 3 moments per
    episode. Each moment shows a highlighted snippet (FTS5 `snippet()` for keyword hits, and
    the best-matching segment for semantic hits), the speaker, and a timestamp.
 
-Filters: show, date range, speaker name, and "has items of kind X". A **mode toggle**
-(Both / Exact / Meaning) is there for when fusion gets in the way.
+Filters: show, date range (publication dates, both days included), speaker name (any case),
+and "has items of kind X" (Phase 4). Both retrievals apply them before ranking, so a narrow
+filter never starves the results. A **mode toggle** (Both / Exact / Meaning) is there for when
+fusion gets in the way.
 
 ### 8.2 Other entry points
 
@@ -601,7 +618,8 @@ GPU's measured unit rate).
 | GET | `/api/audio/{id}` | Audio with Range |
 | PUT | `/api/playback/{id}` | Position, speed, finished |
 | GET/PUT | `/api/queue` | Up Next |
-| GET | `/api/search?q=&mode=&feed=&from=&to=&speaker=` | Grouped results (§8) |
+| GET | `/api/search?q=&mode=&feed=&from=&to=&speaker=` | Grouped results (§8); `mode` is `both` (default), `exact` or `meaning` |
+| GET | `/api/speakers` | The names given to speakers, for the speaker filter |
 | GET | `/api/entities?kind=book` | Books and similar lists; `GET /api/entities/{id}` lists mentions |
 | PATCH | `/api/items/{id}` | Hide, or re-link to another entity |
 | GET/POST/DELETE | `/api/session` | GPU session state, budget, backlog estimate; start (Process now); stop |

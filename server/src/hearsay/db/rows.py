@@ -4,6 +4,7 @@ They are what the API sends, so a route may add to one, but nothing here is rena
 way out.
 """
 
+from dataclasses import dataclass
 from typing import Literal, TypedDict
 
 Policy = Literal["auto", "manual"]
@@ -295,6 +296,23 @@ class WorkRow(TypedDict):
     title: str | None
     feed_title: str | None
     duration_s: float | None
+
+
+@dataclass(frozen=True)
+class SearchFilters:
+    """What a search is narrowed to (design.md §8.1): one show, episodes published in a date
+    range (ISO dates, both ends included), and lines said by a speaker of a given name."""
+
+    feed_id: int | None = None
+    published_from: str | None = None
+    published_to: str | None = None
+    speaker: str | None = None
+
+    def __bool__(self) -> bool:
+        return any(
+            v is not None
+            for v in (self.feed_id, self.published_from, self.published_to, self.speaker)
+        )
 
 
 class HitDetail(TypedDict):

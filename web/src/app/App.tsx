@@ -11,6 +11,7 @@ import { Controls } from '@/features/player/Controls'
 import { EpisodeScreen } from '@/features/player/EpisodeScreen'
 import { MiniPlayer } from '@/features/player/MiniPlayer'
 import { PlayerProvider } from '@/features/player/PlayerProvider'
+import { DEFAULT_OPTIONS, type SearchOptions } from '@/features/search/options'
 import { SearchScreen } from '@/features/search/SearchScreen'
 import { GpuChip } from '@/features/session/SessionSheet'
 import { UpNextScreen } from '@/features/upnext/UpNextScreen'
@@ -40,6 +41,7 @@ function Shell() {
   const [library, setLibrary] = useState<LibraryView>({ kind: 'shows' })
   // Kept here, not in the Search tab, so a search is still there when you come back to it.
   const [query, setQuery] = useState('')
+  const [searchOptions, setSearchOptions] = useState<SearchOptions>(DEFAULT_OPTIONS)
   const { episode, openEpisode, closeEpisode } = useEpisodeRoute()
   const player = usePlayer()
   const health = useQuery(queries.health())
@@ -100,7 +102,16 @@ function Shell() {
             onBack={toShows}
           />
         ) : (
-          <Screen tab={tab} query={query} onQuery={setQuery} onOpenEpisode={openEpisode} />
+          <Screen
+            tab={tab}
+            search={{
+              query,
+              onQuery: setQuery,
+              options: searchOptions,
+              onOptions: setSearchOptions,
+            }}
+            onOpenEpisode={openEpisode}
+          />
         )}
       </main>
       <div ref={dockRef} className="dock">
@@ -187,18 +198,21 @@ function Library({
 
 function Screen({
   tab,
-  query,
-  onQuery,
+  search,
   onOpenEpisode,
 }: {
   tab: Exclude<Tab, 'Library'>
-  query: string
-  onQuery: (q: string) => void
+  search: {
+    query: string
+    onQuery: (q: string) => void
+    options: SearchOptions
+    onOptions: (options: SearchOptions) => void
+  }
   onOpenEpisode: (id: number, t?: number) => void
 }) {
   switch (tab) {
     case 'Search':
-      return <SearchScreen query={query} onQuery={onQuery} onOpenMoment={onOpenEpisode} />
+      return <SearchScreen {...search} onOpenMoment={onOpenEpisode} />
     case 'Books':
       return (
         <section className="empty">

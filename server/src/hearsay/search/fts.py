@@ -1,5 +1,5 @@
-"""Keyword search (design.md §8.1): FTS5 over the current transcripts' segments, grouped by
-episode.
+"""Keyword search (design.md §8.1 step 1): the segments of current transcripts that FTS5
+matches, best first. hearsay.search.fusion groups them by episode, fused or not.
 
 A query is used as FTS5 syntax when it parses as that (`"exact phrase"`, `prefix*`, `OR`,
 `NEAR`), and is otherwise quoted term by term, so stray punctuation never makes a search
@@ -10,21 +10,17 @@ and in speech the common words ("the", "so") are in most segments: one in a quer
 time in proportion to the whole library. So a term matching more than `COMMON` segments
 still has to match, but doesn't rank (its weight in bm25 is near nothing anyway), and when
 every term is that common the most recently transcribed episodes come first instead.
+
+What you type is often a half-remembered quote (ui.md §4.3), so segments holding a query of
+plain words word for word, in that order, rank ahead of the rest.
 """
 
 import re
 import sqlite3
-from typing import TypedDict
+from typing import NamedTuple, TypedDict
 
-from hearsay.db import Database
-from hearsay.search.results import (
-    MOMENTS_PER_EPISODE,
-    EpisodeResult,
-    Order,
-    Results,
-    SnippetPart,
-    moment,
-)
+from hearsay.db import Database, SearchFilters
+from hearsay.search.results import MOMENTS_PER_EPISODE, NO_FILTERS, Order, SnippetPart
 
 COMMON = 5000
 # How many of the best segments are grouped into episodes. Past this, results aren't worth
@@ -33,6 +29,9 @@ CANDIDATES = 1000
 
 # The snippet's match markers: control characters, which no transcript holds.
 _START, _END = "\x02", "\x03"
+# Words as typed, maybe with punctuation ("can't", "storage?"), and FTS5's operators.
+_PLAIN = re.compile(r"[\w'\u2019.,!?;: ]+")
+_OPERATORS = frozenset({"AND", "OR", "NOT", "NEAR"})
 # A phrase (closed or not, maybe a prefix), or a run of anything else.
 _TOKEN = re.compile(r'-?"[^"]*(?:"\*?|$)|\S+')
 
@@ -80,38 +79,32 @@ def _quote(term: str) -> str | None:
     return phrase + "*" if prefix else phrase
 
 
-def keyword_search(db: Database, query: str, limit: int = 20, offset: int = 0) -> Results:
-    """Episodes whose segments match `query`, the best match first, each with its best few
-    moments in the order they're heard."""
+class KeywordHits(NamedTuple):
+    order: Order
+    match: str  # the FTS5 expression that matched, for snippets
+    # Segment ids. Order "best": the best first. Order "newest": the most recently transcribed
+    # episodes' first few matches, episode by episode.
+    hits: list[int]
+    # Those of `hits` holding the whole query as typed, word for word (a quote): first in
+    # `hits`, and first in fused results.
+    quoted: frozenset[int] = frozenset()
+
+
+def keyword_hits(
+    db: Database, query: str, filters: SearchFilters = NO_FILTERS, want: int = CANDIDATES
+) -> KeywordHits:
+    """The segments matching `query` within `filters`: up to CANDIDATES, the best first, or,
+    when every term is common, the matches of the newest `want` episodes."""
     for expression in match_expressions(query):
         try:
-            order, groups = _groups(db, expression, offset + limit + 1)
+            return _hits(db, expression, filters, want)
         except sqlite3.OperationalError:
             continue  # not FTS5 syntax: try it quoted
-        break
-    else:
-        return Results(query=query, order="best", episodes=[], more=False)
-
-    page = groups[offset : offset + limit]
-    ids = [i for _, hits in page for i in hits]
-    details = db.hit_details(ids) if ids else {}
-    snippets = db.snippets(expression["match"], ids, _START, _END)
-    cards = db.episode_cards([e for e, _ in page]) if page else {}
-    episodes: list[EpisodeResult] = []
-    for episode_id, hits in page:
-        moments = [
-            moment(details[i], split_snippet(snippets.get(i, ""))) for i in hits if i in details
-        ]
-        moments.sort(key=lambda m: m["start"])
-        episodes.append(EpisodeResult(**cards[episode_id], moments=moments))
-    return Results(query=query, order=order, episodes=episodes, more=len(groups) > offset + limit)
+    return KeywordHits("best", "", [])
 
 
-def _groups(
-    db: Database, expression: Expression, want: int
-) -> tuple[Order, list[tuple[int, list[int]]]]:
-    """The matching episodes in order, each with its best few segments, as many as there are
-    up to `want`. Raises sqlite3.OperationalError when the expression isn't valid FTS5."""
+def _hits(db: Database, expression: Expression, filters: SearchFilters, want: int) -> KeywordHits:
+    """Raises sqlite3.OperationalError when the expression isn't valid FTS5."""
     match = expression["match"]
     terms = expression["terms"]
     try:
@@ -121,24 +114,37 @@ def _groups(
         terms = [match]
         counts = [db.fts_count(match, COMMON + 1)]
     if min(counts) == 0:
-        return "best", []
+        return KeywordHits("best", match, [])
     ranking = [t for t, n in zip(terms, counts, strict=True) if n <= COMMON]
     if not ranking:
-        return "newest", _newest(db, match, want)
+        return KeywordHits("newest", match, _newest(db, match, want, filters))
     ranked = " ".join(ranking)
     if ranked == match:
-        hits = db.fts_ranked(match, CANDIDATES)
+        hits = db.fts_ranked(match, CANDIDATES, filters)
     else:
         # Rank on the rare terms (at most COMMON matches), then keep what matches it all.
         keep = db.fts_matches(match)
-        hits = [i for i in db.fts_ranked(ranked) if i in keep][:CANDIDATES]
-    episodes = db.hit_episodes(hits) if hits else {}
-    groups: dict[int, list[int]] = {}
-    for i in hits:
-        best = groups.setdefault(episodes[i], [])
-        if len(best) < MOMENTS_PER_EPISODE:
-            best.append(i)
-    return "best", list(groups.items())[:want]
+        hits = [i for i in db.fts_ranked(ranked, filters=filters) if i in keep][:CANDIDATES]
+    # As cheap as the rarest word, which ranks, so has at most COMMON matches. (Checking only
+    # the hits is slower: a seek into every word's matches for each.)
+    phrase = _as_phrase(terms) if terms is expression["terms"] else None
+    quoted = frozenset(db.fts_matches(phrase).intersection(hits)) if phrase else frozenset()
+    if quoted:
+        hits = [i for i in hits if i in quoted] + [i for i in hits if i not in quoted]
+    return KeywordHits("best", match, hits, quoted)
+
+
+def _as_phrase(terms: list[str]) -> str | None:
+    """Plain words, two or more, as one FTS5 phrase; None for a query using FTS5 syntax. A
+    term may be quoted (by you, or by `_quote`)."""
+    bodies = []
+    for t in terms:
+        body = t[1:-1].replace('""', '"') if len(t) > 1 and t[0] == t[-1] == '"' else t
+        if t in _OPERATORS or not _PLAIN.fullmatch(body):
+            return None
+        bodies.append(body)
+    words = [w for b in bodies for w in re.findall(r"\w+", b)]
+    return '"' + " ".join(words) + '"' if len(words) > 1 else None
 
 
 def _spread(db: Database, term: str) -> int:
@@ -151,20 +157,34 @@ def _spread(db: Database, term: str) -> int:
     return min(db.fts_count(f'"{w}"', COMMON + 1) for w in words)
 
 
-def _newest(db: Database, match: str, want: int) -> list[tuple[int, list[int]]]:
-    """The most recently transcribed episodes that match, each with its first few matches:
-    one step back through the index per episode, never through every match."""
-    groups: list[tuple[int, list[int]]] = []
+def _newest(db: Database, match: str, want: int, filters: SearchFilters) -> list[int]:
+    """The first few matches of each of the most recently transcribed `want` episodes that
+    match: one step back through the index per episode, never through every match. Filtered,
+    a step through the transcripts that pass instead, since most matches may not."""
+    groups: list[list[int]] = []
+    if filters:
+        for low, high in db.newest_transcripts(filters):
+            if len(groups) >= want:
+                break
+            if hits := db.fts_first(match, low, high, MOMENTS_PER_EPISODE, filters.speaker):
+                groups.append(hits)
+        return [i for g in groups for i in g]
     below: int | None = None
     while len(groups) < want:
         last = db.fts_newest(match, below)
         if last is None:
             break
         low, high = db.segment_span(last)
-        hits = db.fts_first(match, low, high, MOMENTS_PER_EPISODE)
-        groups.append((db.hit_episodes([last])[last], hits))
+        groups.append(db.fts_first(match, low, high, MOMENTS_PER_EPISODE))
         below = low
-    return groups
+    return [i for g in groups for i in g]
+
+
+def snippets(db: Database, match: str, ids: list[int]) -> dict[int, list[SnippetPart]]:
+    """Each segment's text around what `match` matched, as plain and matched runs."""
+    if not match or not ids:
+        return {}
+    return {i: split_snippet(s) for i, s in db.snippets(match, ids, _START, _END).items()}
 
 
 def split_snippet(snippet: str) -> list[SnippetPart]:

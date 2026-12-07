@@ -26,13 +26,15 @@ import time
 import tomllib
 from contextlib import closing
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
 from hearsay.db import Database, NewTranscript, SegmentFields, now
 from hearsay.search.embedder import OnnxEmbedder
+from hearsay.search.fusion import semantic_search
 from hearsay.search.index import Indexes
-from hearsay.search.semantic import CANDIDATES, semantic_search
+from hearsay.search.semantic import CANDIDATES
 from hearsay.search.vectors import VectorIndex
 
 SPIKE = Path(__file__).resolve().parents[2] / "spike"
@@ -76,8 +78,17 @@ async def index_all(db: Database, embedder: OnnxEmbedder) -> None:
     print(f"indexed {queued} episodes, {hours:.1f} h: {took:.0f} s ({took / hours:.1f} s per hour)")
 
 
-async def recall(path: Path) -> None:
-    queries = tomllib.loads((SPIKE / "queries.toml").read_text())["q"]
+def labelled_queries() -> list[dict[str, Any]]:
+    """The M0.5 query set: q, ep (its episode's guid) and t0..t1 (the span that answers it)."""
+    queries: list[dict[str, Any]] = tomllib.loads((SPIKE / "queries.toml").read_text())["q"]
+    return queries
+
+
+async def spike_library(
+    path: Path, queries: list[dict[str, Any]]
+) -> tuple[Database, OnnxEmbedder, dict[str, int]]:
+    """DB holding the M0.1 transcripts the queries are about, indexed (built the first time),
+    the embedder, and each episode's id by guid."""
     db = Database(path)
     embedder = OnnxEmbedder()
     episodes: dict[str, int] = {r["guid"]: r["id"] for r in db.conn.execute(
@@ -99,6 +110,12 @@ async def recall(path: Path) -> None:
         ]
         add_transcript(db, cur.lastrowid, segments)
     await index_all(db, embedder)
+    return db, embedder, episodes
+
+
+async def recall(path: Path) -> None:
+    queries = labelled_queries()
+    db, embedder, episodes = await spike_library(path, queries)
     chunks = db.conn.execute("SELECT count(*) FROM chunks").fetchone()[0]
     print(f"{chunks} chunks, {len(queries)} queries")
 

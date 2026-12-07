@@ -14,9 +14,9 @@ from hearsay.db.schema import MIGRATIONS, migrate
 from hearsay.search import semantic
 from hearsay.search.chunks import chunk
 from hearsay.search.embedder import Vectors
+from hearsay.search.fusion import semantic_search
 from hearsay.search.index import Indexes
 from hearsay.search.results import Results
-from hearsay.search.semantic import semantic_search
 from hearsay.search.vectors import VectorIndex
 from hearsay.tasks import INDEX, Priority
 
@@ -327,8 +327,8 @@ def test_api_search_by_meaning(client: TestClient) -> None:
     assert body["episodes"][0]["moments"][0]["snippet"] == [
         {"text": "the grid can't take it without storage", "hit": False}
     ]
-    # Exact is still the default, with its underlines.
-    exact = client.get("/api/search", params={"q": "storage"}).json()
+    # Exact, with its underlines (the default, Both, is M3.3's: tests/test_fusion.py).
+    exact = client.get("/api/search", params={"q": "storage", "mode": "exact"}).json()
     assert exact["episodes"][0]["moments"][0]["snippet"][1] == {"text": "storage", "hit": True}
     assert client.get("/api/search", params={"q": "", "mode": "meaning"}).json()["episodes"] == []
     assert client.get("/api/search", params={"q": "x", "mode": "vibes"}).status_code == 422

@@ -24,12 +24,19 @@ class VectorIndex:
         self._matrix: Vectors = np.zeros((0, DIMENSIONS), dtype=np.float32)
         self._newest = 0
 
-    def nearest(self, vector: Vectors, n: int) -> list[int]:
-        """The `n` chunks nearest the unit vector `vector` (by cosine), nearest first."""
+    def nearest(self, vector: Vectors, n: int, within: list[int] | None = None) -> list[int]:
+        """The `n` chunks nearest the unit vector `vector` (by cosine), nearest first; only
+        chunks in `within`, if given (a filtered search)."""
         self._refresh()
         if not len(self._ids):
             return []
         scores = self._matrix @ np.asarray(vector, dtype=np.float32)
+        if within is not None:
+            keep = np.isin(self._ids, np.asarray(within, dtype=np.int64))
+            scores = np.where(keep, scores, -np.inf)
+            n = min(n, int(keep.sum()))
+            if n == 0:
+                return []
         n = min(n, len(scores))
         top = np.argpartition(-scores, n - 1)[:n]
         top = top[np.argsort(-scores[top], kind="stable")]

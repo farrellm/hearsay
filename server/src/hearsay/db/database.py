@@ -8,7 +8,7 @@ import contextlib
 import json
 import sqlite3
 from collections.abc import Iterable, Iterator, Mapping
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Unpack, cast
 
@@ -31,6 +31,7 @@ from hearsay.db.rows import (
     PlaybackRow,
     Policy,
     QueueItem,
+    SearchFilters,
     SegmentFields,
     SessionRow,
     SessionUpdate,
@@ -665,12 +666,24 @@ class Database:
         n: int = row[0]
         return n
 
-    def fts_ranked(self, match: str, limit: int = -1) -> list[int]:
-        """The segments `match` matches, best first (bm25), at most `limit` (-1: all). bm25
-        counts every match of each term first, so keep very common terms out of `match`."""
+    def fts_ranked(
+        self, match: str, limit: int = -1, filters: SearchFilters | None = None
+    ) -> list[int]:
+        """The segments `match` matches, best first (bm25), at most `limit` (-1: all), within
+        `filters`. bm25 counts every match of each term first, so keep very common terms out
+        of `match`."""
+        if not filters:
+            rows = self.conn.execute(
+                "SELECT rowid FROM segments_fts WHERE segments_fts MATCH ? ORDER BY rank LIMIT ?",
+                [match, limit],
+            )
+            return [r[0] for r in rows]
+        joins, where, params = _narrow(filters)
         rows = self.conn.execute(
-            "SELECT rowid FROM segments_fts WHERE segments_fts MATCH ? ORDER BY rank LIMIT ?",
-            [match, limit],
+            "SELECT segments_fts.rowid FROM segments_fts"  # noqa: S608 - constants only
+            f" JOIN segments s ON s.id = segments_fts.rowid{joins}"
+            f" WHERE segments_fts MATCH ?{where} ORDER BY segments_fts.rank LIMIT ?",
+            [match, *params, limit],
         )
         return [r[0] for r in rows]
 
@@ -690,14 +703,71 @@ class Database:
         ).fetchone()
         return None if row is None else int(row[0])
 
-    def fts_first(self, match: str, low: int, high: int, n: int) -> list[int]:
-        """The first `n` segments `match` matches between ids `low` and `high`."""
+    def fts_first(
+        self, match: str, low: int, high: int, n: int, speaker: str | None = None
+    ) -> list[int]:
+        """The first `n` segments `match` matches between ids `low` and `high`, said by a
+        speaker named `speaker` if given."""
+        if speaker is None:
+            rows = self.conn.execute(
+                "SELECT rowid FROM segments_fts WHERE segments_fts MATCH ?"
+                " AND rowid BETWEEN ? AND ? ORDER BY rowid LIMIT ?",
+                [match, low, high, n],
+            )
+        else:
+            rows = self.conn.execute(
+                "SELECT segments_fts.rowid FROM segments_fts"
+                " JOIN segments s ON s.id = segments_fts.rowid"
+                " JOIN speakers k ON k.transcript_id = s.transcript_id AND k.label = s.speaker"
+                " WHERE segments_fts MATCH ? AND segments_fts.rowid BETWEEN ? AND ?"
+                " AND k.name = ? COLLATE NOCASE ORDER BY segments_fts.rowid LIMIT ?",
+                [match, low, high, speaker, n],
+            )
+        return [r[0] for r in rows]
+
+    def newest_transcripts(self, filters: SearchFilters) -> Iterator[tuple[int, int]]:
+        """The current transcripts within `filters`, the most recently stored first, each as
+        its first and last segment ids. Lazy: a search stops when it has enough."""
+        where, params = _episode_conditions(filters)
+        if filters.speaker is not None:
+            where += (
+                " AND EXISTS (SELECT 1 FROM speakers k WHERE k.transcript_id = r.id"
+                " AND k.name = ? COLLATE NOCASE)"
+            )
+            params.append(filters.speaker)
+        ids = [
+            r[0]
+            for r in self.conn.execute(
+                "SELECT r.id FROM transcripts r JOIN episodes e ON e.id = r.episode_id"  # noqa: S608
+                f" WHERE r.is_current{where} ORDER BY r.id DESC",
+                params,
+            )
+        ]
+        for transcript_id in ids:
+            row = self.conn.execute(
+                "SELECT min(id), max(id) FROM segments WHERE transcript_id = ?", [transcript_id]
+            ).fetchone()
+            if row[0] is not None:
+                yield int(row[0]), int(row[1])
+
+    def speaker_names(self) -> list[str]:
+        """The names given to speakers in current transcripts, each once, A to Z."""
         rows = self.conn.execute(
-            "SELECT rowid FROM segments_fts WHERE segments_fts MATCH ?"
-            " AND rowid BETWEEN ? AND ? ORDER BY rowid LIMIT ?",
-            [match, low, high, n],
+            "SELECT DISTINCT k.name COLLATE NOCASE AS name FROM speakers k"
+            " JOIN transcripts r ON r.id = k.transcript_id AND r.is_current"
+            " WHERE k.name IS NOT NULL AND trim(k.name) != '' ORDER BY 1"
         )
         return [r[0] for r in rows]
+
+    def segment_places(self, ids: list[int]) -> dict[int, tuple[int, int, int]]:
+        """Each segment's transcript, index in it, and episode."""
+        marks = ", ".join("?" * len(ids))
+        rows = self.conn.execute(
+            "SELECT s.id, s.transcript_id, s.i, r.episode_id FROM segments s"  # noqa: S608
+            f" JOIN transcripts r ON r.id = s.transcript_id WHERE s.id IN ({marks})",
+            ids,
+        )
+        return {r[0]: (r[1], r[2], r[3]) for r in rows}
 
     def segment_span(self, segment_id: int) -> tuple[int, int]:
         """The first and last segment ids of the segment's transcript. A transcript's segments
@@ -826,13 +896,44 @@ class Database:
         )
         return {r["id"]: cast("ChunkHit", dict(r)) for r in rows}
 
-    def chunk_segments(self, transcript_id: int, first: int, last: int) -> list[ChunkSegment]:
-        rows = self.conn.execute(
-            'SELECT id, i, start, "end", text FROM segments'
-            " WHERE transcript_id = ? AND i BETWEEN ? AND ? ORDER BY i",
-            [transcript_id, first, last],
-        )
+    def chunk_segments(
+        self, transcript_id: int, first: int, last: int, speaker: str | None = None
+    ) -> list[ChunkSegment]:
+        """A chunk's segments, or only those said by a speaker named `speaker`."""
+        if speaker is None:
+            rows = self.conn.execute(
+                'SELECT id, i, start, "end", text FROM segments'
+                " WHERE transcript_id = ? AND i BETWEEN ? AND ? ORDER BY i",
+                [transcript_id, first, last],
+            )
+        else:
+            rows = self.conn.execute(
+                'SELECT s.id, s.i, s.start, s."end", s.text FROM segments s'
+                " JOIN speakers k ON k.transcript_id = s.transcript_id AND k.label = s.speaker"
+                " WHERE s.transcript_id = ? AND s.i BETWEEN ? AND ?"
+                " AND k.name = ? COLLATE NOCASE ORDER BY s.i",
+                [transcript_id, first, last, speaker],
+            )
         return _rows(rows, ChunkSegment)
+
+    def chunks_within(self, model: str, filters: SearchFilters) -> list[int]:
+        """The ids of `model`'s chunks within `filters`: of episodes that pass, and (with a
+        speaker) holding a line that speaker says."""
+        where, params = _episode_conditions(filters)
+        if filters.speaker is not None:
+            where += (
+                " AND EXISTS (SELECT 1 FROM segments s JOIN speakers k"
+                " ON k.transcript_id = s.transcript_id AND k.label = s.speaker"
+                " WHERE s.transcript_id = c.transcript_id AND s.i BETWEEN c.first AND c.last"
+                " AND k.name = ? COLLATE NOCASE)"
+            )
+            params.append(filters.speaker)
+        rows = self.conn.execute(
+            "SELECT c.id FROM chunks c JOIN transcripts r ON r.id = c.transcript_id"  # noqa: S608
+            f" JOIN episodes e ON e.id = r.episode_id WHERE c.model = ?{where}",
+            [model, *params],
+        )
+        return [r[0] for r in rows]
 
     # -- settings --------------------------------------------------------------------------
 
@@ -881,6 +982,32 @@ _RUNNABLE = (
 _ORDER = (
     f"ORDER BY {_EFFECTIVE} DESC, e.published_at IS NULL, e.published_at DESC, t.created_at, t.id"
 )
+
+
+def _episode_conditions(filters: SearchFilters) -> tuple[str, list[Any]]:
+    """`filters`' conditions on episode `e`, each starting " AND "."""
+    where, params = "", list[Any]()
+    if filters.feed_id is not None:
+        where += " AND e.feed_id = ?"
+        params.append(filters.feed_id)
+    if filters.published_from is not None:
+        where += " AND e.published_at >= ?"
+        params.append(date.fromisoformat(filters.published_from).isoformat())
+    if filters.published_to is not None:  # the whole of that day
+        where += " AND e.published_at < ?"
+        params.append((date.fromisoformat(filters.published_to) + timedelta(days=1)).isoformat())
+    return where, params
+
+
+def _narrow(filters: SearchFilters) -> tuple[str, str, list[Any]]:
+    """The joins from segment `s`, and the conditions, that keep to `filters`."""
+    joins = " JOIN transcripts r ON r.id = s.transcript_id JOIN episodes e ON e.id = r.episode_id"
+    where, params = _episode_conditions(filters)
+    if filters.speaker is not None:
+        joins += " JOIN speakers k ON k.transcript_id = s.transcript_id AND k.label = s.speaker"
+        where += " AND k.name = ? COLLATE NOCASE"
+        params.append(filters.speaker)
+    return joins, where, params
 
 
 def _rows[T](rows: Iterable[sqlite3.Row], kind: type[T]) -> list[T]:

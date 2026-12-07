@@ -1,10 +1,12 @@
 """Request bodies."""
 
+import datetime as dt
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from hearsay.db import Policy
+from hearsay.db import Policy, SearchFilters
+from hearsay.search.results import Mode, Search
 
 
 class Body(BaseModel):
@@ -54,3 +56,25 @@ class Settings(Body):
 
     scheduler: dict[str, Any] = Field(default_factory=dict)
     budget: dict[str, Any] = Field(default_factory=dict)
+
+
+class SearchParams(BaseModel):
+    """/api/search's query string (design.md §8.1)."""
+
+    q: str = Field(default="", max_length=500)
+    mode: Mode = "both"
+    feed: int | None = None  # a show
+    published_from: dt.date | None = Field(default=None, alias="from")  # both days included
+    published_to: dt.date | None = Field(default=None, alias="to")
+    speaker: str | None = Field(default=None, max_length=200)  # a name you gave a speaker
+    limit: int = Field(default=20, ge=1, le=100)
+    offset: int = Field(default=0, ge=0)
+
+    def search(self) -> Search:
+        filters = SearchFilters(
+            feed_id=self.feed,
+            published_from=self.published_from.isoformat() if self.published_from else None,
+            published_to=self.published_to.isoformat() if self.published_to else None,
+            speaker=(self.speaker or "").strip() or None,
+        )
+        return Search(self.q.strip(), self.mode, filters, self.limit, self.offset)

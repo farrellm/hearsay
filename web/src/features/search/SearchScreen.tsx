@@ -3,12 +3,14 @@ import './search.css'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 
-import type { Moment, SearchEpisode } from '@/api/client'
+import type { Moment, SearchEpisode, SearchMode } from '@/api/client'
 import { queries } from '@/api/queries'
 import { Artwork } from '@/components/Artwork'
 import { speakerName } from '@/features/transcript/model'
 import { formatClock, formatDate } from '@/lib/format'
 
+import { FilterSheet } from './FilterSheet'
+import { chips, MODES, type SearchOptions } from './options'
 import { addRecent, loadRecent } from './recent'
 
 /** How long typing pauses before it searches. */
@@ -17,24 +19,36 @@ const DEBOUNCE_MS = 250
 const PAGE = 20
 
 /**
- * The Search tab (docs/ui.md §4.3): one box over every transcript, results grouped by episode,
- * each moment opening the episode at its time. The query lives with the shell, so it's still
- * there when you come back from an episode.
+ * The Search tab (docs/ui.md §4.3): one box over every transcript, by its words, its meaning
+ * or both, maybe narrowed by filters; results grouped by episode, each moment opening the
+ * episode at its time. The query and options live with the shell, so they're still there when
+ * you come back from an episode.
  */
 export function SearchScreen({
   query,
   onQuery,
+  options,
+  onOptions,
   onOpenMoment,
 }: {
   query: string
   onQuery: (q: string) => void
+  options: SearchOptions
+  onOptions: (options: SearchOptions) => void
   onOpenMoment: (episodeId: number, t: number) => void
 }) {
   const term = useDebounced(query.trim(), DEBOUNCE_MS)
-  // More pages of the same query; a new query starts from one.
-  const [pages, setPages] = useState({ term, limit: PAGE })
-  const limit = pages.term === term ? pages.limit : PAGE
-  const results = useQuery(queries.search(term, limit))
+  const search = { q: term, ...options }
+  // More pages of the same search; a new one starts from one.
+  const key = JSON.stringify(search)
+  const [pages, setPages] = useState({ key, limit: PAGE })
+  const limit = pages.key === key ? pages.limit : PAGE
+  const results = useQuery(queries.search(search, limit))
+  const feeds = useQuery(queries.feeds())
+  const [filtering, setFiltering] = useState(false)
+  const active = chips(options.filters, feeds.data ?? [])
+  const setMode = (mode: SearchMode) => onOptions({ ...options, mode })
+  const clearFilters = () => onOptions({ ...options, filters: {} })
   const [recent, setRecent] = useState(loadRecent)
   const box = useRef<HTMLInputElement>(null)
 
@@ -74,7 +88,23 @@ export function SearchScreen({
     body = <p className="loading">Loading</p>
   } else if (results.data.episodes.length === 0) {
     body = results.isPlaceholderData ? null : (
-      <p className="hint">Nothing matched “{results.data.query}”.</p>
+      <div className="no-results">
+        <p className="hint">Nothing matched “{results.data.query}”.</p>
+        {options.mode === 'exact' && (
+          <p className="hint">
+            Try{' '}
+            <button type="button" className="link" onClick={() => setMode('meaning')}>
+              Meaning
+            </button>{' '}
+            to find related passages.
+          </p>
+        )}
+        {active.length > 0 && (
+          <button type="button" className="btn" onClick={clearFilters}>
+            Remove filters
+          </button>
+        )}
+      </div>
     )
   } else {
     const data = results.data
@@ -96,7 +126,7 @@ export function SearchScreen({
             type="button"
             className="btn more"
             disabled={results.isFetching}
-            onClick={() => setPages({ term, limit: limit + PAGE })}
+            onClick={() => setPages({ key, limit: limit + PAGE })}
           >
             More episodes
           </button>
@@ -117,7 +147,48 @@ export function SearchScreen({
         value={query}
         onChange={(e) => onQuery(e.target.value)}
       />
+      <div className="search-tools">
+        <div className="segmented" role="group" aria-label="Find by">
+          {MODES.map(({ mode, label }) => (
+            <button
+              key={mode}
+              type="button"
+              aria-pressed={options.mode === mode}
+              onClick={() => setMode(mode)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <button type="button" className="btn quiet small" onClick={() => setFiltering(true)}>
+          Filters
+        </button>
+      </div>
+      {active.length > 0 && (
+        <ul className="chips" aria-label="Filters">
+          {active.map((c) => (
+            <li key={c.label}>
+              <button
+                type="button"
+                className="chip"
+                aria-label={`Remove filter: ${c.label}`}
+                onClick={() => onOptions({ ...options, filters: c.without })}
+              >
+                {c.label}
+                <span aria-hidden> ×</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
       {body}
+      {filtering && (
+        <FilterSheet
+          filters={options.filters}
+          onChange={(filters) => onOptions({ ...options, filters })}
+          onClose={() => setFiltering(false)}
+        />
+      )}
     </section>
   )
 }
