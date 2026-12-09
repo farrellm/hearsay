@@ -3,10 +3,11 @@ import './player.css'
 import { useQuery } from '@tanstack/react-query'
 import { type ReactNode, useEffect, useMemo, useRef } from 'react'
 
-import type { EpisodeDetail } from '@/api/client'
+import type { EpisodeDetail, Mention } from '@/api/client'
 import { queries } from '@/api/queries'
 import { Artwork } from '@/components/Artwork'
 import { formatWhen } from '@/features/session/model'
+import { speakerName } from '@/features/transcript/model'
 import { Transcript } from '@/features/transcript/Transcript'
 import { formatClock, formatDate, formatDuration, formatRough } from '@/lib/format'
 
@@ -58,6 +59,8 @@ function Episode({ episode, at }: { episode: EpisodeDetail; at: number | undefin
           </p>
         </div>
       </header>
+
+      {episode.transcript !== null && <LaterStageError episode={episode} />}
 
       <div className="show-actions">
         {current ? null : at !== undefined ? (
@@ -113,6 +116,8 @@ function Episode({ episode, at }: { episode: EpisodeDetail; at: number | undefin
         </section>
       )}
 
+      {episode.transcript !== null && <Mentions episode={episode} />}
+
       <ShowNotes html={episode.description} />
 
       {episode.transcript !== null ? (
@@ -144,6 +149,7 @@ function Stage({ episode }: { episode: EpisodeDetail }) {
       ✓ Downloaded
       {episode.transcript !== null && <>{'\u2003'}✓ Transcribed</>}
       {SEARCHABLE.has(episode.state) && <>{'\u2003'}✓ Searchable</>}
+      {episode.state === 'extracted' && <>{'\u2003'}✓ Scanned</>}
     </>
   )
 }
@@ -154,6 +160,83 @@ const FAILED: Record<NonNullable<EpisodeDetail['stage']>, string> = {
   prepare: "Couldn't prepare the audio",
   transcribe: 'Transcription failed',
   index: "Couldn't make it searchable",
+  'extract:book': "Couldn't scan for mentions",
+}
+
+/** A stage after transcription that failed for good (indexing, scanning), with Try again:
+ * the transcript itself is fine. */
+function LaterStageError({ episode }: { episode: EpisodeDetail }) {
+  const retry = useTranscribeNow({ id: episode.id, feedId: episode.feed_id })
+  if (episode.task !== 'error' || episode.stage === null) return null
+  return (
+    <section className="stage-error" aria-label="Problem">
+      <p className="alert">{episode.error ?? FAILED[episode.stage]}</p>
+      <button
+        type="button"
+        className="btn"
+        disabled={retry.isPending}
+        onClick={() => retry.mutate()}
+      >
+        Try again
+      </button>
+    </section>
+  )
+}
+
+/** How a mention's speaker felt about the book, as the line under its title says it. */
+const HOW: Record<Mention['data']['sentiment'], string> = {
+  recommends: 'Recommended',
+  mentions: 'Mentioned',
+  criticizes: 'Criticized',
+}
+
+/** The books mentioned in this episode (docs/ui.md §4.1), collapsed to a count. Each opens
+ * its moment, as a chapter does. */
+function Mentions({ episode }: { episode: EpisodeDetail }) {
+  const mentions = useQuery(queries.mentions(episode.id))
+  const player = usePlayer()
+  const current = player.episode?.id === episode.id
+  const books = (mentions.data ?? []).filter((m) => m.kind === 'book')
+  if (books.length === 0) return null
+  const speakers = episode.transcript?.speakers ?? []
+
+  function who(m: Mention): string {
+    if (m.data.speaker !== null) {
+      const { name, guessed } = speakerName(m.data.speaker, speakers)
+      return `${HOW[m.data.sentiment]} by ${name}${guessed ? '?' : ''}`
+    }
+    if (m.data.recommended_by) return `${HOW[m.data.sentiment]} by ${m.data.recommended_by}`
+    return HOW[m.data.sentiment]
+  }
+
+  return (
+    <details className="mentions">
+      <summary>
+        {books.length === 1 ? '1 book mentioned' : `${books.length} books mentioned`}
+      </summary>
+      <ol>
+        {books.map((m) => (
+          <li key={m.id}>
+            <button
+              type="button"
+              className="mention"
+              onClick={() =>
+                current ? player.seek(m.t) : player.load(episode, { at: m.t, play: true })
+              }
+            >
+              <span className="stamp">{formatClock(m.t)}</span>
+              <span className="mention-body">
+                <span className="mention-title">{m.data.title}</span>
+                {m.data.author && <span className="row-note">{m.data.author}</span>}
+                <span className="row-note">{who(m)}</span>
+                <q>{m.quote}</q>
+              </span>
+            </button>
+          </li>
+        ))}
+      </ol>
+    </details>
+  )
 }
 
 /** Where an episode without a transcript is (docs/ui.md §4.1, "Episode not yet

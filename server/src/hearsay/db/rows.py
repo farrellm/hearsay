@@ -5,7 +5,7 @@ way out.
 """
 
 from dataclasses import dataclass
-from typing import Literal, TypedDict
+from typing import Any, Literal, TypedDict
 
 Policy = Literal["auto", "manual"]
 TaskStatus = Literal["pending", "running", "done", "error"]
@@ -192,6 +192,7 @@ class TranscriptRow(TypedDict):
     language: str | None
     path: str  # relative to the data directory
     word_count: int | None
+    duration_s: float | None
     created_at: str
     is_current: bool
 
@@ -361,3 +362,22 @@ class ChunkSegment(TypedDict):
     start: float
     end: float
     text: str
+
+
+class ItemFields(TypedDict):
+    """A mention to store (design.md §6.1): the kind's own fields in `data`."""
+
+    key: str  # its normalized name (a book's title), for matching across re-runs
+    data: dict[str, Any]
+    t: float
+    quote: str
+
+
+class ItemRow(TypedDict):
+    """A mention as the episode screen shows it."""
+
+    id: int
+    kind: str
+    t: float  # on the current transcript
+    quote: str
+    data: dict[str, Any]

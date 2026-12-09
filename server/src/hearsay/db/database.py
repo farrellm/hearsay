@@ -27,6 +27,8 @@ from hearsay.db.rows import (
     HitDetail,
     HitEpisode,
     ImageRow,
+    ItemFields,
+    ItemRow,
     NewTranscript,
     PlaybackRow,
     Policy,
@@ -45,6 +47,8 @@ from hearsay.db.schema import migrate, schema_version
 # The priority of an episode in Up Next (hearsay.tasks.Priority.UP_NEXT): its tasks run at
 # least this high while it's there, and drop back when it leaves (design.md §5.3).
 UP_NEXT_PRIORITY = 20
+# Two mentions of the same thing this close together are one mention (design.md §6.2).
+SAME_MENTION_S = 60.0
 
 
 def now() -> str:
@@ -932,6 +936,126 @@ class Database:
             "SELECT c.id FROM chunks c JOIN transcripts r ON r.id = c.transcript_id"  # noqa: S608
             f" JOIN episodes e ON e.id = r.episode_id WHERE c.model = ?{where}",
             [model, *params],
+        )
+        return [r[0] for r in rows]
+
+    # -- extraction (design.md §6) -----------------------------------------------------------
+
+    def replace_items(  # noqa: PLR0913 - one scan's whole outcome
+        self,
+        episode_id: int,
+        transcript_id: int,
+        kind: str,
+        items: Iterable[ItemFields],
+        *,
+        prompt_version: int,
+        model: str,
+    ) -> int:
+        """Make `items` the transcript's mentions of `kind`, in place of an earlier scan's, and
+        record the scan. A mention you hid stays hidden in the new scan when it matches one
+        there (same key, within a minute). Returns how many were stored. Call inside a
+        transaction."""
+        hidden = [
+            (r["key"], r["t"])
+            for r in self.conn.execute(
+                "SELECT key, t FROM items WHERE transcript_id = ? AND kind = ? AND hidden",
+                [transcript_id, kind],
+            )
+        ]
+        self.conn.execute(
+            "DELETE FROM items WHERE transcript_id = ? AND kind = ?", [transcript_id, kind]
+        )
+        ts = now()
+        rows = [
+            (
+                episode_id,
+                transcript_id,
+                kind,
+                i["key"],
+                json.dumps(i["data"]),
+                i["t"],
+                i["quote"],
+                prompt_version,
+                model,
+                any(k == i["key"] and abs(t - i["t"]) <= SAME_MENTION_S for k, t in hidden),
+                ts,
+            )
+            for i in items
+        ]
+        self.conn.executemany(
+            "INSERT INTO items (episode_id, transcript_id, kind, key, data, t, quote,"
+            " prompt_version, model, hidden, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            rows,
+        )
+        self.conn.execute(
+            "INSERT INTO extractions (transcript_id, kind, prompt_version, model, items,"
+            " created_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (transcript_id, kind) DO UPDATE"
+            " SET prompt_version = excluded.prompt_version, model = excluded.model,"
+            " items = excluded.items, created_at = excluded.created_at",
+            [transcript_id, kind, prompt_version, model, len(rows), ts],
+        )
+        return len(rows)
+
+    def unextracted(self, kind: str, prompt_version: int, model: str) -> list[int]:
+        """Episodes whose current transcript hasn't been scanned for `kind` with this prompt
+        version and model: new to the stage, or scanned with a prompt or model since replaced."""
+        rows = self.conn.execute(
+            """
+            SELECT r.episode_id FROM transcripts r
+            WHERE r.is_current
+                AND EXISTS (SELECT 1 FROM segments s WHERE s.transcript_id = r.id)
+                AND NOT EXISTS (
+                    SELECT 1 FROM extractions x WHERE x.transcript_id = r.id AND x.kind = ?
+                        AND x.prompt_version = ? AND x.model = ?)
+            ORDER BY r.id DESC
+            """,
+            [kind, prompt_version, model],
+        )
+        return [r[0] for r in rows]
+
+    def scanned(self, transcript_id: int, kind: str, prompt_version: int, model: str) -> bool:
+        """Whether the transcript was scanned for `kind` with this prompt version and model."""
+        row = self.conn.execute(
+            "SELECT 1 FROM extractions WHERE transcript_id = ? AND kind = ?"
+            " AND prompt_version = ? AND model = ?",
+            [transcript_id, kind, prompt_version, model],
+        ).fetchone()
+        return row is not None
+
+    def items(self, episode_id: int) -> list[ItemRow]:
+        """The mentions found in the episode's current transcript, but the hidden ones, in
+        the order they come."""
+        rows = self.conn.execute(
+            """
+            SELECT i.id, i.kind, i.t, i.quote, i.data FROM items i
+            JOIN transcripts r ON r.id = i.transcript_id AND r.is_current
+            WHERE i.episode_id = ? AND NOT i.hidden
+            ORDER BY i.t, i.id
+            """,
+            [episode_id],
+        )
+        return [
+            ItemRow(
+                id=r["id"], kind=r["kind"], t=r["t"], quote=r["quote"], data=json.loads(r["data"])
+            )
+            for r in rows
+        ]
+
+    def open_stages(self, episode_id: int, like: str) -> list[str]:
+        """The episode's unfinished stages (pending, running or failed) matching the SQL
+        pattern `like`, such as 'extract:%'."""
+        rows = self.conn.execute(
+            "SELECT stage FROM tasks WHERE episode_id = ? AND stage LIKE ? AND status != 'done'"
+            " ORDER BY id",
+            [episode_id, like],
+        )
+        return [r[0] for r in rows]
+
+    def failed_stages(self, episode_id: int) -> list[str]:
+        """The episode's stages that failed for good."""
+        rows = self.conn.execute(
+            "SELECT stage FROM tasks WHERE episode_id = ? AND status = 'error' ORDER BY id",
+            [episode_id],
         )
         return [r[0] for r in rows]
 

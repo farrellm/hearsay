@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, RedirectResponse, Response
 from hearsay.api.deps import Svc, episode_or_404
 from hearsay.api.routers.session import session_summary
 from hearsay.api.schemas import Playback, Process, Queue
-from hearsay.db import QueueItem
+from hearsay.db import ItemRow, QueueItem
 from hearsay.feeds.chapters import fetch_chapters
 from hearsay.tasks import Priority
 
@@ -68,6 +68,14 @@ async def get_transcript(episode_id: int, svc: Svc) -> Response:
         media_type="application/json",
         headers={"Content-Encoding": "gzip", "Cache-Control": "no-cache"},
     )
+
+
+@router.get("/episodes/{episode_id}/items")
+async def get_items(episode_id: int, svc: Svc) -> list[ItemRow]:
+    """The mentions found in the current transcript (design.md §6), in the order they come;
+    the ones you hid are left out."""
+    episode_or_404(svc, episode_id)
+    return svc.db.items(episode_id)
 
 
 @router.post("/episodes/{episode_id}/process", status_code=204)

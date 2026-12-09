@@ -156,6 +156,7 @@ const WORKING: Record<Stage, string> = {
   prepare: 'Preparing',
   transcribe: 'Transcribing',
   index: 'Indexing',
+  'extract:book': 'Scanning',
 }
 
 /** One mark for where an episode is (docs/ui.md §4.2): nothing, hollow (downloaded), filled

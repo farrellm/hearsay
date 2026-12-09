@@ -285,6 +285,43 @@ MIGRATIONS: tuple[str, ...] = (
 
     UPDATE episodes SET state = 'transcribed' WHERE state = 'indexed';
     """,
+    # 8: M4.1 extraction: what the LLM found in each transcript (design.md §6, §7.2), and which
+    # prompt and model each transcript was last scanned with, kind by kind. The `extract:<kind>`
+    # stage queues itself in the background for the transcripts already stored. Entities (and
+    # items' links to them) come with M4.2.
+    """
+    -- One mention. `data` is the kind's own fields (JSON); `key` is its normalized name (a
+    -- book's title), for matching mentions across re-runs; `t` is the start of the segment
+    -- holding `quote`, valid on its own transcript only.
+    CREATE TABLE items (
+        id INTEGER PRIMARY KEY,
+        episode_id INTEGER NOT NULL REFERENCES episodes (id) ON DELETE CASCADE,
+        transcript_id INTEGER NOT NULL REFERENCES transcripts (id) ON DELETE CASCADE,
+        kind TEXT NOT NULL,
+        key TEXT NOT NULL,
+        data TEXT NOT NULL,
+        t REAL NOT NULL,
+        quote TEXT NOT NULL,
+        prompt_version INTEGER NOT NULL,
+        model TEXT NOT NULL,
+        hidden INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+    );
+    CREATE INDEX items_transcript ON items (transcript_id, kind, t);
+    CREATE INDEX items_episode ON items (episode_id);
+
+    -- A transcript scanned for a kind (with or without finding any), by which prompt version
+    -- and model: a newer prompt or another model queues the scan again.
+    CREATE TABLE extractions (
+        transcript_id INTEGER NOT NULL REFERENCES transcripts (id) ON DELETE CASCADE,
+        kind TEXT NOT NULL,
+        prompt_version INTEGER NOT NULL,
+        model TEXT NOT NULL,
+        items INTEGER NOT NULL,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (transcript_id, kind)
+    );
+    """,
 )
 
 SCHEMA_VERSION = len(MIGRATIONS)

@@ -11,6 +11,10 @@ from colabkit import SshTunnel, Tunnel
 from hearsay.config import Config, apply_settings
 from hearsay.db import Database
 from hearsay.events import EventBus
+from hearsay.extract.hosted import AnthropicProvider
+from hearsay.extract.kinds import KINDS
+from hearsay.extract.provider import Provider
+from hearsay.extract.stage import Extracts
 from hearsay.feeds.fetch import http_client
 from hearsay.feeds.service import Feeds
 from hearsay.gpu.budget import Budget
@@ -45,6 +49,8 @@ class Services:
     embedder: Embedder
     indexes: Indexes
     vectors: VectorIndex
+    # One runner per kind of mention; none when no extraction provider is configured.
+    extracts: list[Extracts] = field(default_factory=list)
     # Run the poller, the stage runners and the GPU scheduler (tests drive them themselves).
     background: bool = True
     _tasks: list[asyncio.Task[None]] = field(default_factory=list)
@@ -60,6 +66,7 @@ class Services:
             self.prepares.run,
             self.transcriber.run,
             self.indexes.run,
+            *(e.run for e in self.extracts),
         ):
             self._tasks.append(asyncio.create_task(runner()))
 
@@ -84,6 +91,7 @@ def build_services(  # noqa: PLR0913 - tests replace the outside world, piece by
     tunnel_factory: Callable[[], Tunnel] | None = None,
     worker_factory: Callable[[Tunnel], WorkerClient] | None = None,
     embedder: Embedder | None = None,
+    provider: Provider | None = None,
 ) -> Services:
     config.data_dir.mkdir(parents=True, exist_ok=True)
     db = Database(config.db_path)
@@ -137,9 +145,25 @@ def build_services(  # noqa: PLR0913 - tests replace the outside world, piece by
         config, db, sessions, audio, transcripts, budget, bus, queued, changed
     )
     embedder = embedder or OnnxEmbedder()
-    indexes = Indexes(db, embedder, queued, changed)
+    if provider is None and config.anthropic.api_key_file is not None:
+        provider = AnthropicProvider.from_key_file(
+            config.anthropic.api_key_file, config.anthropic.model
+        )
+    extracts = (
+        [Extracts(db, kind, provider, queued, changed) for kind in KINDS.values()]
+        if provider is not None
+        else []
+    )
+    indexes = Indexes(db, embedder, queued, changed, then=[e.stage for e in extracts])
     wake.extend(
-        [downloads.wake, prepares.wake, transcriber.wake, indexes.wake, transcriber.announce]
+        [
+            downloads.wake,
+            prepares.wake,
+            transcriber.wake,
+            indexes.wake,
+            *(e.wake for e in extracts),
+            transcriber.announce,
+        ]
     )
     return Services(
         config=config,
@@ -158,5 +182,6 @@ def build_services(  # noqa: PLR0913 - tests replace the outside world, piece by
         embedder=embedder,
         indexes=indexes,
         vectors=VectorIndex(db, embedder.model),
+        extracts=extracts,
         background=background,
     )

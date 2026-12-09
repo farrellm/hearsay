@@ -47,8 +47,8 @@ export interface Health {
 
 export type Policy = 'auto' | 'manual'
 type TaskStatus = 'pending' | 'running' | 'done' | 'error'
-/** A pipeline stage (design.md §3); Phase 4 adds extract. */
-export type Stage = 'download' | 'prepare' | 'transcribe' | 'index'
+/** A pipeline stage (design.md §3); `extract:<kind>` scans the transcript for mentions. */
+export type Stage = 'download' | 'prepare' | 'transcribe' | 'index' | 'extract:book'
 
 /** A show in the Library list. */
 export interface FeedSummary {
@@ -189,6 +189,28 @@ interface Segment {
   /** Word timings; empty for a transcript without them. Each `w` is stripped of spaces. */
   words?: { w: string; s: number; e: number; p?: number }[]
 }
+
+/** A book mentioned in an episode (design.md §6.1). */
+interface BookMention {
+  id: number
+  kind: 'book'
+  /** Seconds: the start of the line it's quoted from. */
+  t: number
+  /** The words where it comes up, as transcribed. */
+  quote: string
+  data: {
+    title: string
+    author: string | null
+    /** Who brought it up: a speaker of the transcript, by label ("S1")… */
+    speaker: string | null
+    /** …or a name the transcript gave. */
+    recommended_by: string | null
+    sentiment: 'recommends' | 'mentions' | 'criticizes'
+  }
+}
+
+/** Something the LLM found in an episode (design.md §6): books, for now. */
+export type Mention = BookMention
 
 export interface TranscribeProgress {
   status: 'uploading' | 'queued' | 'running'
@@ -404,6 +426,7 @@ export const api = {
     request<undefined>('POST', `/episodes/${episodeId}/process`, { now }),
   episode: (id: number) => request<EpisodeDetail>('GET', `/episodes/${id}`),
   transcript: (id: number) => request<Transcript>('GET', `/episodes/${id}/transcript`),
+  mentions: (id: number) => request<Mention[]>('GET', `/episodes/${id}/items`),
   savePlayback: (id: number, body: PlaybackUpdate) =>
     request<undefined>('PUT', `/playback/${id}`, body),
   session: () => request<SessionStatus>('GET', '/session'),

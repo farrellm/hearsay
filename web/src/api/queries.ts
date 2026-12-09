@@ -21,6 +21,10 @@ export const queries = {
       queryFn: () => api.transcript(id),
       staleTime: Infinity,
     }),
+  /** The mentions found in an episode's transcript. Keyed under the episode, so the events
+   * that refresh it (a scan finishing) refresh these too. */
+  mentions: (id: number) =>
+    queryOptions({ queryKey: ['episodes', id, 'mentions'], queryFn: () => api.mentions(id) }),
   queue: () => queryOptions({ queryKey: ['queue'], queryFn: api.queue }),
   /** The GPU chip and the Session sheet; `session` events replace it as it changes. */
   session: () => queryOptions({ queryKey: ['session'], queryFn: api.session }),

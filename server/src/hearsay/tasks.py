@@ -9,7 +9,8 @@ stopped is pending again at the next start, so the work is redone, never done tw
 A finished stage queues the next one at its own priority, so Transcribe now carries through
 download, prepare and transcribe. An episode in Up Next runs at least at Up Next's priority
 (the queries raise it; it isn't stored). The server runs download and prepare here; the GPU stage
-(transcribe) is claimed by `hearsay.gpu.scheduler`, and index by `hearsay.search.index`.
+(transcribe) is claimed by `hearsay.gpu.scheduler`, index by `hearsay.search.index`, and the
+`extract:<kind>` stages by `hearsay.extract.stage`.
 """
 
 import asyncio
@@ -22,6 +23,7 @@ from enum import IntEnum
 import httpx2
 
 from hearsay.db import UP_NEXT_PRIORITY, Database, TaskRow, now
+from hearsay.extract.provider import ExtractError
 from hearsay.media.download import AudioStore, DownloadError, audio_format, fetch_audio
 from hearsay.media.ffmpeg import MediaError, prepare_audio, probe_audio
 
@@ -64,11 +66,17 @@ def process(db: Database, episode_id: int, priority: int) -> None:
 
     Work already queued is raised to `priority`, and a retry waiting out its backoff is due at
     once; a stage that failed for good is tried again from scratch. A transcribed episode is
-    left alone (retranscribing is its own action).
+    left alone (retranscribing is its own action), but for the stages after transcription that
+    failed for good, which are tried again.
     """
     with db.transaction():
         db.raise_priority(episode_id, priority)
         if db.current_transcript(episode_id) is not None:
+            failed = db.failed_stages(episode_id)
+            for stage in failed:
+                db.retry(episode_id, stage, priority)
+            if failed:
+                db.update_episode(episode_id, error=None)
             return
         task = db.latest_task(episode_id)
         if task is not None and task["status"] in ("pending", "running"):
@@ -158,7 +166,7 @@ class StageRunner:
     async def _run(self, task: TaskRow) -> None:
         try:
             await self._work(task)
-        except (DownloadError, MediaError) as e:
+        except (DownloadError, ExtractError, MediaError) as e:
             self._failed(task, str(e), permanent=e.permanent)
         except Exception as e:
             log.exception("%s of episode %d failed", self.stage, task["episode_id"])

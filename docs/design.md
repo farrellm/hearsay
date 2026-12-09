@@ -43,7 +43,15 @@ fusion: segments holding the query word for word rank first. Without it Both rea
 on the quotes, since a chunk the two lists agreed on outranked the quote's own line. At
 1,000 h every keyword query kind stayed under 35 ms p95, and filtered ones under 40 ms. No
 speaker has a name until M6.1, so until then the speaker filter has nothing to offer. The
-"has items of kind X" filter comes with Phase 4.
+"has items of kind X" filter comes with Phase 4. M4.1 (framework) is built: the provider
+interface with the hosted Claude provider (`claude-haiku-5-5`, JSON-schema structured output),
+the kinds registry with `book`, prompt and model versioning (`extractions`), schema validation
+with one retry, the timestamp and quote guard, and the `extract:book` stage, queued by the index
+stage and backfilled at start; books show on the episode screen, each opening its moment. It is
+tested against a fake provider and a mocked Claude API. Extraction stays off until
+`[anthropic] api_key_file` is set. Its check (books from every new transcript, on the phone)
+starts once a key is configured and it's deployed: the 18 transcripts on the server then take
+about 440k input tokens, each in one window.
 
 ## 1. Overview
 
@@ -390,14 +398,20 @@ alone.
 
 ### 6.2 How it runs
 
-- **Input:** the transcript as `[mm:ss] Speaker: text` lines. One hour is about 12–15k
-  tokens, which fits in one call for both provider options, so v1 does no chunking. Episodes
-  longer than the context budget are split into overlapping windows, and items are
-  de-duplicated across windows by (kind, normalized title, t within 60 s).
+- **Input:** the transcript as `[mm:ss] Speaker: text` lines, headed by the show and
+  episode title. Speakers appear as the episode screen names them ("Speaker 2" until named),
+  and a mention keeps its speaker's label, so a later renaming carries over. One hour is about
+  12–15k tokens, which fits in one call for both provider options. Episodes longer than
+  240k characters (about 60k tokens, so past about four hours, and under the 100k-token
+  prompt length where Haiku-class pricing goes up) are split into windows that overlap by
+  2 min, and items are de-duplicated across windows by (kind, normalized title, t within
+  60 s).
 - **Output:** structured JSON that is validated against the schema. One retry on a validation
   failure. Items with a timestamp outside the episode, or a quote that doesn't
   fuzzy-match the transcript near that timestamp, are dropped. This is the main guard against
-  hallucinated items.
+  hallucinated items. "Near" is 1 min before to 2 min after. "Matches" means at least 3 words,
+  with 80% of them in order in the transcript (a word the model tidied is fine, a paraphrase
+  isn't). An item's `t` is the start of the segment the quote begins in.
 - **Book resolution:** query the Open Library search API by title and author. Accept the top
   hit when it matches above a threshold, storing the work id, canonical title, author and
   cover. Otherwise keep it unresolved, shown with a "?" that you can fix by picking from the
@@ -472,11 +486,17 @@ data/
   (`search/vectors.py`), refreshed as chunks are added or removed (§8.3).
 - **`speakers`**: transcript_id, label (`S0`), name (yours or guessed), guessed (bool).
   Labels are not stable across transcript versions (§5.1).
-- **`items`**: id, episode_id, transcript_id, kind, data (JSON), t, quote, entity_id?,
-  prompt_version, model, hidden (bool, for "this is wrong"). `t` is only valid on its own
-  transcript. Queries show only items from the current transcript. A new transcript version
+- **`items`**: id, episode_id, transcript_id, kind, key (the normalized name, such as a
+  book's title without case, accents, a leading article or a subtitle), data (JSON), t, quote,
+  entity_id? (M4.2), prompt_version, model, hidden (bool, for "this is wrong"). `t` is only
+  valid on its own transcript. Queries show only items from the current transcript. A new transcript version
   queues re-extraction, and `hidden` and manual entity links carry over to the new items that
   match (kind, entity or normalized title, t within 60 s).
+- **`extractions`**: transcript_id, kind, prompt_version, model, items (a count). One row per
+  transcript and kind that has been scanned, whether or not anything was found. A kind's prompt
+  version or the model changing leaves rows that don't match, so the stage scans those
+  transcripts again in the background. A transcript scanned with the current pair isn't sent
+  again when the index stage queues it a second time.
 - **`entities`**: id, kind (`book`, …), canonical (JSON: title, author, Open Library id,
   cover), plus a mention count (a view).
 - **`playback`**: episode_id, position_s, speed, finished, updated_at. **`queue`** (Up Next):

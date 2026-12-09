@@ -50,7 +50,7 @@ class HuggingFaceConfig(Section):
 
 
 class AnthropicConfig(Section):
-    api_key_file: Path | None = None  # None: extraction uses the local provider only
+    api_key_file: Path | None = None  # None: no extraction (a local provider is M4.3's question)
     model: str = "claude-haiku-5-5"
 
 

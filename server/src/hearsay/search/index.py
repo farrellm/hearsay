@@ -10,7 +10,7 @@ results, since a query only meets vectors from its own model.
 
 import asyncio
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 import numpy as np
 
@@ -33,9 +33,11 @@ class Indexes(StageRunner):
         embedder: Embedder,
         queued: Callable[[], None] = lambda: None,
         changed: Callable[[int], None] = lambda _: None,
+        then: Sequence[str] = (),
     ) -> None:
         super().__init__(db, queued, changed)
         self.embedder = embedder
+        self.then = then  # the stages a searchable transcript goes on to (extraction)
 
     async def run(self) -> None:
         if n := self.backfill():
@@ -93,4 +95,8 @@ class Indexes(StageRunner):
             episode = self.db.episode(episode_id)
             if episode is not None and episode["state"] != "extracted":
                 self.db.update_episode(episode_id, state="indexed", error=None)
+            for stage in self.then:
+                self.db.enqueue(episode_id, stage, task["priority"], again=True)
+        if self.then:
+            self.queued()
         log.info("indexed episode %d: %d chunks", episode_id, len(chunks))
