@@ -61,16 +61,24 @@ mentions of 35 books in 17 episodes, under 37 names, some with subtitles or mish
 left was misheard in both title and author ("The Powerbroker" by "Robert Carro"), and stays a
 "?" book until picked. A book not on Open Library stayed unresolved, and every other book was
 one row holding all its episodes. Its check on the real library waits for M4.1's extraction to
-run there. M4.3 (provider evaluation) is built: the local provider (vLLM in its own virtualenv
+run there. M4.3 (provider evaluation) is done, and the hosted provider is chosen (§6.3). It
+added the local provider (vLLM in its own virtualenv
 on the VM, started by the worker, `/llm`) and `server/bench/book_extraction.py`, which scans the
 same 20 episodes of the real library (25 h, the three shows) with each provider, pools what they
-found for labelling, and scores book precision and recall. Both have run. Haiku: 38 books, 790k
+found for labelling, and scores book precision and recall. Haiku: 38 books, 790k
 tokens in and 39k out (about $0.10), 53 s in all. Qwen3-14B-AWQ on an L4: 25 books, 647k tokens
 in, 10 min of scanning after 6.5 min to start the VM and install and load vLLM (0.75 units at
 2.73 an hour). Held to 70% of the L4's memory, to leave the ASR models room, its KV cache fits
 23-28k tokens depending on what CUDA graphs take, so its context is 20k and transcripts go in
-windows of about 50 min, where Haiku reads four hours at once. The 45 pooled candidates wait for
-hand labels, and the provider choice for the scores.
+windows of about 50 min, where Haiku reads four hours at once. The 45 pooled candidates were
+labelled by reading each episode's whole transcript, not just the quotes. 41 are books named
+there, and one of those is a garbled title of another ("The Traitor, the something" for *The
+Sympathizer*). The other 4 are not books: an article, a panel title, a TV show, and the
+podcast's own name. The reading also found 2 books that neither provider did, so the truth is
+42 books. Haiku: precision 1.00 (38 of 38), recall 0.90 (38 of 42). Its misses were *Abundance*,
+*The Federalist Papers*, and *Last Branch Standing* twice, both times named in passing. Qwen:
+precision 0.84 (21 of 25), recall 0.50 (21 of 42). All 4 non-books came from Qwen. It missed
+most where an episode names many books (4 of the 5 in one).
 
 ## 1. Overview
 
@@ -449,12 +457,22 @@ alone.
 - Extraction results are versioned by (prompt version, model). Changing a prompt can re-run
   that kind over the library as a background job.
 
-### 6.3 Provider (an open decision, §14)
+### 6.3 Provider
+
+**Decision (M4.3): the hosted provider, `claude-haiku-5-5`, for `book`, and the default for the
+Phase 5 kinds unless their own check says otherwise. GPU sessions stay on T4, for ASR only.**
+On 20 hand-labelled episodes (25 h; method and details in the status note above), Haiku
+reached book precision 1.00 and recall 0.90. The local `Qwen/Qwen3-14B-AWQ` on an L4 reached
+0.84 and 0.50. Haiku cost about $0.10 for the 25 h (790k tokens in), about $0.004 per audio
+hour, and needs no session. The local model needed an L4 (2.73 units an hour, against a T4's)
+and 6.5 min to start the VM and load vLLM. It also needed a 20k context, so a transcript goes
+in in windows of about 50 min. The local provider stays in the worker (`/llm`) and the bench,
+but nothing schedules it.
 
 The extractor sits behind one interface: `extract(transcript, kind) -> items`. There are two
 providers.
 
-- **Local, on the Colab GPU (default when the GPU is up):** vLLM, serving an open-weight
+- **Local, on the Colab GPU (evaluated, not used):** vLLM, serving an open-weight
   instruct model with JSON-schema guided decoding, started by the worker. vLLM pins its own
   torch, not the image's that the ASR stack uses, so it lives in its own virtualenv on the VM
   (installed at the first load on each VM) and runs as a separate `vllm serve` process on a
@@ -468,11 +486,9 @@ providers.
   re-run doesn't need a session. A small, fast model (Haiku class) is probably enough for
   this kind of structured extraction. The model id is a setting.
 
-Recommendation: build the provider interface in Phase 4, try both on 20 hand-labelled
-episodes (precision and recall of books), and pick per kind. If the local model is close
-enough, it stays the default, which keeps everything GPU-related inside colabkit as
-requested. If it isn't, use the hosted model for extraction and keep the GPU sessions on T4
-for ASR only.
+The plan was to try both on 20 hand-labelled episodes and keep the local model as the default
+if it came close enough. It didn't, so the hosted model does the extraction (the decision
+above).
 
 ## 7. Data model and storage
 
@@ -892,9 +908,11 @@ own.
 
 ## 14. Risks and open questions
 
-- **LLM provider** (§6.3): local vLLM keeps everything on colabkit, but needs L4 sessions
-  and gives weaker extraction. The Claude API is better and needs no GPU, but costs per
-  token. Decide from the Phase 4 evaluation.
+- **LLM provider** (§6.3): decided in M4.3. Extraction uses the Claude API (Haiku). On books it
+  beat local vLLM by a wide margin: recall 0.90 against 0.50, precision 1.00 against 0.84. It
+  costs about $0.004 per audio hour. The remaining risk is that extraction depends on a hosted
+  API and a key. If the API is unreachable, `extract:*` tasks retry on the stages' backoff
+  (about 7 h in all) and then fail, and transcripts and search are unaffected.
 - **iOS PWA background audio** has broken in some iOS releases, and Hearsay can't work around
   it. If it's unreliable, the fallback is "Open in Podcasts/Overcast at this time" for
   long listening, using Hearsay for search and reading.
