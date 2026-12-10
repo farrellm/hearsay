@@ -8,7 +8,16 @@ from typing import Any
 import httpx2
 
 from hearsay.errors import HearsayError
-from hearsay_worker.spec import JobInfo, TranscribeRequest, Transcript, WorkerState
+from hearsay_worker.spec import (
+    JobInfo,
+    LlmAnswer,
+    LlmLoad,
+    LlmRequest,
+    LlmState,
+    TranscribeRequest,
+    Transcript,
+    WorkerState,
+)
 
 
 class WorkerError(HearsayError):
@@ -90,6 +99,23 @@ class WorkerClient:
             resp = await self._http.delete(f"/jobs/{job_id}")
         if resp.status_code >= 400 and resp.status_code != 404:  # 404: already gone
             raise WorkerError(f"DELETE /jobs/{job_id}: HTTP {resp.status_code} {resp.text[:300]}")
+
+    async def llm_load(self, request: LlmLoad) -> LlmState:
+        """Start loading the local LLM (design.md §6.3); poll `llm_state` until it's ready."""
+        resp = await self._request("POST", "/llm", json=request.model_dump())
+        return LlmState.model_validate_json(resp.content)
+
+    async def llm_state(self) -> LlmState:
+        return LlmState.model_validate_json((await self._request("GET", "/llm")).content)
+
+    async def llm_extract(self, request: LlmRequest) -> LlmAnswer:
+        resp = await self._request(
+            "POST",
+            "/llm/extract",
+            json=request.model_dump(by_alias=True),
+            timeout=httpx2.Timeout(30, read=1000),  # a long transcript on a mid-size model
+        )
+        return LlmAnswer.model_validate_json(resp.content)
 
     async def shutdown(self) -> None:
         await self._request("POST", "/shutdown", timeout=30)

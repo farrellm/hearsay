@@ -8,6 +8,7 @@ from typing import Any
 import anthropic
 
 from hearsay.extract.provider import ExtractError
+from hearsay.extract.text import MAX_WINDOW_CHARS
 
 log = logging.getLogger(__name__)
 
@@ -26,6 +27,8 @@ class AnthropicProvider:
         # The SDK retries rate limits, overloads and dropped connections itself (twice); a
         # failure that outlasts that is the stage's to retry later.
         self.client = anthropic.AsyncAnthropic(api_key=api_key, http_client=http_client)
+        self.input_tokens = 0  # over this process's calls, for the logs and the M4.3 bench
+        self.output_tokens = 0
 
     @classmethod
     def from_key_file(cls, path: Path, model: str) -> "AnthropicProvider":
@@ -34,6 +37,10 @@ class AnthropicProvider:
     @property
     def model(self) -> str:
         return f"anthropic/{self._model}"
+
+    @property
+    def max_window_chars(self) -> int:
+        return MAX_WINDOW_CHARS
 
     async def complete(self, instructions: str, prompt: str, schema: dict[str, Any]) -> str:
         try:
@@ -57,6 +64,8 @@ class AnthropicProvider:
             raise ExtractError(f"Couldn't reach the Claude API: {e}") from e
 
         usage = response.usage
+        self.input_tokens += usage.input_tokens
+        self.output_tokens += usage.output_tokens
         log.info(
             "%s: %d tokens in, %d out (%s)",
             self._model,

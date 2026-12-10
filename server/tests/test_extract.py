@@ -2,7 +2,6 @@
 `extract:<kind>` stage and its backfill, the hosted provider, and /api/episodes/{id}/items."""
 
 import dataclasses
-import functools
 import itertools
 import json
 from collections.abc import Callable, Iterator
@@ -17,7 +16,6 @@ from fastapi.testclient import TestClient
 from hearsay import tasks
 from hearsay.config import AnthropicConfig, Config
 from hearsay.db import Database, ItemFields, SegmentFields
-from hearsay.extract import stage as stage_module
 from hearsay.extract.guard import place
 from hearsay.extract.hosted import AnthropicProvider
 from hearsay.extract.kinds import KINDS, Kind
@@ -75,6 +73,7 @@ class FakeProvider:
 
     answer: Callable[[str], Any]
     model: str = "fake/model-1"
+    max_window_chars: int = 240_000
     prompts: list[str] = dataclasses.field(default_factory=list)
 
     async def complete(self, instructions: str, prompt: str, schema: dict[str, Any]) -> str:
@@ -332,13 +331,11 @@ async def test_a_provider_failure_for_good_is_the_episodes_error(db: Database) -
     assert mentions(db, ep) == [("The Power Broker", 20.0)]
 
 
-async def test_a_mention_found_twice_where_windows_overlap_is_kept_once(
-    db: Database, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_a_mention_found_twice_where_windows_overlap_is_kept_once(db: Database) -> None:
     ep = add_episode(db, "Cities")
     transcribe(db, ep, *LINES)
-    monkeypatch.setattr(stage_module, "windows", functools.partial(windows, max_chars=200))
     provider = found(POWER_BROKER)  # every window reports it
+    provider.max_window_chars = 200  # the provider's context sets the windows
     await scan(db, provider, ep)
     assert len(provider.prompts) > 1
     assert "This is part 1 of" in provider.prompts[0]
@@ -556,3 +553,62 @@ def test_the_api_lists_an_episodes_shown_mentions(client: TestClient) -> None:
         ("book", 40, "b", "Thinking in Systems"),
     ]
     assert client.get("/api/episodes/9999/items").status_code == 404
+
+
+# -- the local provider: the model in the worker, on the GPU ------------------------------
+
+
+async def test_the_local_model_in_the_worker_scans_like_the_hosted_one(
+    db: Database, tmp_path: Path
+) -> None:
+    from hearsay.extract.local import LocalProvider  # noqa: PLC0415
+    from hearsay.gpu.worker_client import WorkerClient  # noqa: PLC0415
+    from hearsay_worker.app import create_app  # noqa: PLC0415
+    from hearsay_worker.llm import LlmNotReadyError  # noqa: PLC0415
+    from hearsay_worker.paths import Paths  # noqa: PLC0415
+    from hearsay_worker.spec import LlmAnswer, LlmLoad, LlmRequest, LlmState  # noqa: PLC0415
+
+    asked: list[LlmRequest] = []
+
+    class Llm:
+        status = "off"
+
+        def load(self, request: LlmLoad) -> LlmState:
+            self.status = "ready"
+            return LlmState(status="ready", model=request.model)
+
+        def state(self) -> LlmState:
+            return LlmState(status=self.status)  # type: ignore[arg-type]
+
+        def complete(self, request: LlmRequest) -> LlmAnswer:
+            if self.status != "ready":
+                raise LlmNotReadyError("The model is off")
+            asked.append(request)
+            text = json.dumps({"books": [POWER_BROKER]})
+            return LlmAnswer(text=text, input_tokens=900, output_tokens=60, seconds=2.5)
+
+        def unload(self) -> None:
+            self.status = "off"
+
+    app = create_app(Paths(home=tmp_path / "vm"), engines=object(), llm=Llm())  # type: ignore[arg-type]
+    worker = WorkerClient("http://worker", transport=httpx2.ASGITransport(app=app))
+    up: list[WorkerClient | None] = [None]
+    provider = LocalProvider(lambda: up[0], "Qwen/Qwen3-14B-AWQ")
+    assert provider.model == "vllm/Qwen/Qwen3-14B-AWQ"
+    ep = add_episode(db, "Cities", feed="Gridlock")
+    transcribe(db, ep, *LINES)
+
+    with pytest.raises(ExtractError, match="No GPU session"):
+        await provider.complete(BOOK.instructions, "Transcript:", BOOK.schema)
+    up[0] = worker
+    with pytest.raises(ExtractError, match="409"):  # up, but the model isn't loaded
+        await provider.complete(BOOK.instructions, "Transcript:", BOOK.schema)
+
+    await worker.llm_load(LlmLoad(model="Qwen/Qwen3-14B-AWQ"))
+    await scan(db, provider, ep)  # type: ignore[arg-type]
+    assert mentions(db, ep) == [("The Power Broker", 20.0)]
+    assert asked[0].schema_ == BOOK.schema
+    assert asked[0].instructions == BOOK.instructions
+    assert "Speaker 2: If you want to understand New York" in asked[0].prompt
+    assert (provider.input_tokens, provider.output_tokens, provider.seconds) == (900, 60, 2.5)
+    await worker.aclose()

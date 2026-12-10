@@ -61,7 +61,16 @@ mentions of 35 books in 17 episodes, under 37 names, some with subtitles or mish
 left was misheard in both title and author ("The Powerbroker" by "Robert Carro"), and stays a
 "?" book until picked. A book not on Open Library stayed unresolved, and every other book was
 one row holding all its episodes. Its check on the real library waits for M4.1's extraction to
-run there.
+run there. M4.3 (provider evaluation) is built: the local provider (vLLM in its own virtualenv
+on the VM, started by the worker, `/llm`) and `server/bench/book_extraction.py`, which scans the
+same 20 episodes of the real library (25 h, the three shows) with each provider, pools what they
+found for labelling, and scores book precision and recall. Both have run. Haiku: 38 books, 790k
+tokens in and 39k out (about $0.10), 53 s in all. Qwen3-14B-AWQ on an L4: 25 books, 647k tokens
+in, 10 min of scanning after 6.5 min to start the VM and install and load vLLM (0.75 units at
+2.73 an hour). Held to 70% of the L4's memory, to leave the ASR models room, its KV cache fits
+23-28k tokens depending on what CUDA graphs take, so its context is 20k and transcripts go in
+windows of about 50 min, where Haiku reads four hours at once. The 45 pooled candidates wait for
+hand labels, and the provider choice for the scores.
 
 ## 1. Overview
 
@@ -217,7 +226,8 @@ The worker exposes:
 | GET | `/jobs/{id}/result` | The transcript JSON, until acknowledged |
 | DELETE | `/jobs/{id}` | Acknowledge: delete the result and the uploaded audio (or drop a queued job) |
 | POST | `/embed` | `{texts[], model}` → vectors (batch). Not in v1 (§5.2) |
-| POST | `/llm/extract` | `{transcript_text, schema, prompt}` → JSON (only when the LLM runs locally) |
+| GET/POST/DELETE | `/llm` | The local LLM's state; load `{model, max_model_len, gpu_memory_utilization}` (in the background); unload |
+| POST | `/llm/extract` | `{instructions, prompt, schema}` → the answer as JSON, decoded to the schema, with token counts (only when the LLM runs locally) |
 | GET | `/state` | Jobs this process knows, and finished results not yet acknowledged (for recovery) |
 | POST | `/shutdown` | Unload the models and exit |
 
@@ -445,8 +455,12 @@ The extractor sits behind one interface: `extract(transcript, kind) -> items`. T
 providers.
 
 - **Local, on the Colab GPU (default when the GPU is up):** vLLM, serving an open-weight
-  instruct model with JSON-schema guided decoding, in the same worker. A mid-size model
-  quantized to 4 bits fits on an L4 with room for a 16k context. It costs nothing per token,
+  instruct model with JSON-schema guided decoding, started by the worker. vLLM pins its own
+  torch, not the image's that the ASR stack uses, so it lives in its own virtualenv on the VM
+  (installed at the first load on each VM) and runs as a separate `vllm serve` process on a
+  loopback port; the worker forwards `/llm/extract` to it (`hearsay_worker/llm.py`). A
+  mid-size model quantized to 4 bits (`Qwen/Qwen3-14B-AWQ`, thinking off) fits on an L4 beside
+  the ASR models, with room for a 32k context. It costs nothing per token,
   but it raises the GPU tier from T4 to L4 and adds model load time (1–3 min per session). It
   runs in the same drain: transcribe, then extract while the next upload is in flight.
 - **Hosted (Claude API):** called from the server, so it needs no GPU and can run at any time,

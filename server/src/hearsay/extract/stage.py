@@ -11,7 +11,7 @@ import json
 import logging
 from collections.abc import Callable
 
-from hearsay.db import Database, ItemFields, SegmentFields, TaskRow
+from hearsay.db import Database, EpisodeRow, ItemFields, SegmentFields, TaskRow, TranscriptRow
 from hearsay.db.database import SAME_MENTION_S
 from hearsay.extract.guard import place
 from hearsay.extract.kinds import Found, Kind
@@ -81,31 +81,7 @@ class Extracts(StageRunner):
         ):  # already, with this prompt and model (the index stage ran again)
             self.db.finish_task(task["id"], input_ref=str(transcript["id"]))
             return
-        feed = self.db.feed(episode["feed_id"])
-        segments = self.db.segments(transcript["id"])
-        names = {s["label"]: s["name"] for s in self.db.speakers(transcript["id"])}
-        shown = speaker_names(sorted({s["speaker"] for s in segments if s["speaker"]}), names)
-        duration = transcript["duration_s"] or (segments[-1]["end"] if segments else 0.0)
-
-        heading = [
-            f"Show: {feed['title']}" if feed and feed["title"] else "",
-            f"Episode: {episode['title']}" if episode["title"] else "",
-        ]
-        parts = windows(segments, shown)
-        items: list[ItemFields] = []
-        dropped = 0
-        for n, window in enumerate(parts):
-            prompt = _prompt([h for h in heading if h], window, n, len(parts))
-            for found in await self._ask(prompt, {v.casefold(): k for k, v in shown.items()}):
-                item = _checked(found, segments, duration)
-                if item is None:
-                    dropped += 1
-                elif not any(
-                    i["key"] == item["key"] and abs(i["t"] - item["t"]) <= SAME_MENTION_S
-                    for i in items  # the same mention, found again where windows overlap
-                ):
-                    items.append(item)
-        items.sort(key=lambda i: i["t"])
+        items, dropped = await scan(self.db, episode, transcript, self.kind, self.provider)
 
         with self.db.transaction():
             current = self.db.current_transcript(episode_id)
@@ -137,19 +113,56 @@ class Extracts(StageRunner):
             dropped,
         )
 
-    async def _ask(self, prompt: str, speakers: dict[str, str]) -> list[Found]:
-        """The model's mentions in one window, asked again once if the answer doesn't fit
-        the schema."""
-        error: ValueError | None = None
-        for _ in range(2):
-            text = await self.provider.complete(self.kind.instructions, prompt, self.kind.schema)
-            try:
-                return self.kind.normalize(json.loads(text), speakers)
-            except ValueError as e:  # bad JSON, or pydantic's ValidationError
-                log.warning("%s answer didn't fit the schema: %s", self.kind.name, e)
-                error = e
-        msg = f"The model's answer didn't fit the {self.kind.name} schema: {error}"
-        raise ExtractError(msg)
+
+async def scan(
+    db: Database, episode: EpisodeRow, transcript: TranscriptRow, kind: Kind, provider: Provider
+) -> tuple[list[ItemFields], int]:
+    """The mentions of `kind` in the transcript, each checked against it, in time order; and
+    how many the guard dropped. Raises ExtractError."""
+    feed = db.feed(episode["feed_id"])
+    segments = db.segments(transcript["id"])
+    names = {s["label"]: s["name"] for s in db.speakers(transcript["id"])}
+    shown = speaker_names(sorted({s["speaker"] for s in segments if s["speaker"]}), names)
+    duration = transcript["duration_s"] or (segments[-1]["end"] if segments else 0.0)
+
+    heading = [
+        f"Show: {feed['title']}" if feed and feed["title"] else "",
+        f"Episode: {episode['title']}" if episode["title"] else "",
+    ]
+    parts = windows(segments, shown, max_chars=provider.max_window_chars)
+    items: list[ItemFields] = []
+    dropped = 0
+    for n, window in enumerate(parts):
+        prompt = _prompt([h for h in heading if h], window, n, len(parts))
+        speakers = {v.casefold(): k for k, v in shown.items()}
+        for found in await _ask(kind, provider, prompt, speakers):
+            item = _checked(found, segments, duration)
+            if item is None:
+                dropped += 1
+            elif not any(
+                i["key"] == item["key"] and abs(i["t"] - item["t"]) <= SAME_MENTION_S
+                for i in items  # the same mention, found again where windows overlap
+            ):
+                items.append(item)
+    items.sort(key=lambda i: i["t"])
+    return items, dropped
+
+
+async def _ask(
+    kind: Kind, provider: Provider, prompt: str, speakers: dict[str, str]
+) -> list[Found]:
+    """The model's mentions in one window, asked again once if the answer doesn't fit the
+    schema."""
+    error: ValueError | None = None
+    for _ in range(2):
+        text = await provider.complete(kind.instructions, prompt, kind.schema)
+        try:
+            return kind.normalize(json.loads(text), speakers)
+        except ValueError as e:  # bad JSON, or pydantic's ValidationError
+            log.warning("%s answer didn't fit the schema: %s", kind.name, e)
+            error = e
+    msg = f"The model's answer didn't fit the {kind.name} schema: {error}"
+    raise ExtractError(msg)
 
 
 def _prompt(heading: list[str], window: Window, n: int, of: int) -> str:

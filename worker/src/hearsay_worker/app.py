@@ -17,17 +17,28 @@ from fastapi.sse import EventSourceResponse
 from hearsay_worker import __version__, pipeline
 from hearsay_worker.gpu import gpu_info, versions
 from hearsay_worker.jobs import JobBusyError, JobManager, JobRecord
+from hearsay_worker.llm import Llm, LlmError, LlmNotReadyError, VllmServer
 from hearsay_worker.paths import Paths
 from hearsay_worker.pipeline import Engines, Models
-from hearsay_worker.spec import JobInfo, TranscribeRequest, WorkerState
+from hearsay_worker.spec import (
+    JobInfo,
+    LlmAnswer,
+    LlmLoad,
+    LlmRequest,
+    LlmState,
+    TranscribeRequest,
+    WorkerState,
+)
 
 
 def create_app(
     paths: Paths | None = None,
     engines: Engines | None = None,
     exit_process: Callable[[], None] | None = None,
+    llm: Llm | None = None,
 ) -> FastAPI:
     paths = paths or Paths.from_env()
+    llm = llm or VllmServer(paths.home)
     if engines is None:
         from hearsay_worker.engines import default_engines  # noqa: PLC0415
 
@@ -41,9 +52,11 @@ def create_app(
         yield
         jobs.stop()
         jobs.unload()
+        llm.unload()
 
     app = FastAPI(title="Hearsay worker", version=__version__, lifespan=lifespan)
     app.state.jobs = jobs
+    app.state.llm = llm
     app.state.paths = paths
     app.state.exit_process = exit_process or _terminate
     app.include_router(router)
@@ -62,6 +75,14 @@ def _jobs(request: Request) -> JobManager:
 Jobs = Annotated[JobManager, Depends(_jobs)]
 
 
+def _llm(request: Request) -> Llm:
+    llm: Llm = request.app.state.llm
+    return llm
+
+
+LlmDep = Annotated[Llm, Depends(_llm)]
+
+
 def _record(jobs: Jobs, job_id: str) -> JobRecord:
     """The job named in the path; a dependency, so a 404 is sent before an SSE stream starts."""
     record = jobs.get(job_id)
@@ -75,7 +96,9 @@ router = APIRouter()
 
 
 @router.get("/health")
-def health(jobs: Jobs) -> dict[str, Any]:  # sync: may import torch, runs in the threadpool
+def health(
+    jobs: Jobs, llm: LlmDep
+) -> dict[str, Any]:  # sync: may import torch, runs in the threadpool
     home = jobs.paths.home
     disk = shutil.disk_usage(home if home.exists() else "/")
     return {
@@ -87,6 +110,7 @@ def health(jobs: Jobs) -> dict[str, Any]:  # sync: may import torch, runs in the
         "loaded": jobs.models.loaded,
         "busy": jobs.busy,
         "queued": jobs.queued,
+        "llm": llm.state().model_dump(),
     }
 
 
@@ -138,7 +162,35 @@ def state(jobs: Jobs) -> WorkerState:
     return WorkerState(jobs=jobs.infos(), results=jobs.results.ids())
 
 
+@router.get("/llm")
+def llm_state(llm: LlmDep) -> LlmState:
+    return llm.state()
+
+
+@router.post("/llm", status_code=202)
+def llm_load(llm: LlmDep, body: LlmLoad) -> LlmState:
+    """Install (once per VM) and load the model in the background; poll `GET /llm`."""
+    return llm.load(body)
+
+
+@router.delete("/llm", status_code=204)
+def llm_unload(llm: LlmDep) -> None:
+    llm.unload()
+
+
+@router.post("/llm/extract")
+def llm_extract(llm: LlmDep, body: LlmRequest) -> LlmAnswer:
+    """The model's answer to one prompt, decoded to the schema. Blocks until it's done."""
+    try:
+        return llm.complete(body)
+    except LlmNotReadyError as e:
+        raise HTTPException(409, str(e)) from None
+    except LlmError as e:
+        raise HTTPException(502, str(e)) from None
+
+
 @router.post("/shutdown", status_code=202)
-def shutdown(request: Request, jobs: Jobs, background: BackgroundTasks) -> None:
+def shutdown(request: Request, jobs: Jobs, llm: LlmDep, background: BackgroundTasks) -> None:
     jobs.unload()
+    llm.unload()
     background.add_task(request.app.state.exit_process)

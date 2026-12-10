@@ -4,7 +4,7 @@ The worker writes a `Transcript`; the server stores it compressed and indexes it
 Field names are short because an hour of audio has about 10k words.
 """
 
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -76,3 +76,41 @@ class WorkerState(Spec):
 
     jobs: list[JobInfo]  # queued, running and finished jobs this process knows about
     results: list[str]  # ids of finished jobs whose transcripts haven't been collected (acked)
+
+
+# ── The local LLM (design.md §6.3): vLLM, in its own environment on the VM ───────────────────
+
+LlmStatus = Literal["off", "installing", "loading", "ready", "error"]
+
+
+class LlmLoad(Spec):
+    model: str  # a Hugging Face id, such as "Qwen/Qwen3-14B-AWQ"
+    # An hour of transcript is 12-15k tokens. On an L4 at 0.7, a 14B 4-bit model's KV cache
+    # holds 23-28k (M4.3).
+    max_model_len: int = Field(default=20_480, ge=1024)
+    # The share of the GPU's memory vLLM may take: room is left for the ASR models.
+    gpu_memory_utilization: float = Field(default=0.7, gt=0, le=0.95)
+
+
+class LlmState(Spec):
+    status: LlmStatus
+    model: str | None = None
+    error: str | None = None
+    seconds: float | None = None  # how long installing and loading took, once ready
+
+
+class LlmRequest(Spec):
+    model_config = ConfigDict(extra="forbid", frozen=True, populate_by_name=True)
+
+    instructions: str
+    prompt: str
+    schema_: dict[str, Any] = Field(alias="schema")  # JSON schema the answer is decoded to
+    max_tokens: int = Field(default=8192, ge=1)
+
+
+class LlmAnswer(Spec):
+    text: str  # JSON matching the schema, unless cut off (finish_reason "length")
+    finish_reason: str | None = None
+    input_tokens: int = 0
+    output_tokens: int = 0
+    seconds: float = Field(ge=0)

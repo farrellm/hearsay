@@ -21,6 +21,11 @@ class Provider(Protocol):
         """Which model answers, as stored with each mention ("anthropic/claude-haiku-5-5")."""
         ...
 
+    @property
+    def max_window_chars(self) -> int:
+        """The most transcript one call may hold (design.md §6.2); longer ones are split."""
+        ...
+
     async def complete(self, instructions: str, prompt: str, schema: dict[str, Any]) -> str:
         """The model's answer to `prompt` under `instructions`: JSON text that should match
         `schema` (the caller checks). Raises ExtractError."""
