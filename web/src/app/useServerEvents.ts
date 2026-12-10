@@ -10,6 +10,7 @@ type ServerEvent =
   | ({ type: 'progress'; episode: number } & TranscribeProgress)
   | { type: 'episode'; id: number; feed: number }
   | { type: 'feeds' }
+  | { type: 'books' }
 
 function parse(data: string): ServerEvent | null {
   try {
@@ -19,6 +20,7 @@ function parse(data: string): ServerEvent | null {
     switch (e.type) {
       case 'hello':
       case 'feeds':
+      case 'books':
         return event as ServerEvent
       case 'session':
         return 'waiting' in e && 'budget' in e ? (event as ServerEvent) : null
@@ -63,6 +65,12 @@ function applyEvent(qc: QueryClient, data: string): void {
       void qc.invalidateQueries({ queryKey: queries.episode(event.id).queryKey })
       void qc.invalidateQueries({ queryKey: queries.feed(event.feed).queryKey })
       void qc.invalidateQueries({ queryKey: queries.feeds().queryKey, exact: true })
+      // A scan may have found books.
+      void qc.invalidateQueries({ queryKey: ['entities'] })
+      break
+    case 'books':
+      // A book was looked up on Open Library.
+      void qc.invalidateQueries({ queryKey: ['entities'] })
       break
     case 'feeds':
       void qc.invalidateQueries({ queryKey: queries.feeds().queryKey })

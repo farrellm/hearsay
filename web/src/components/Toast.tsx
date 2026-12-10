@@ -2,15 +2,23 @@ import { type ReactNode, useCallback, useState } from 'react'
 
 import { useAutoDismiss } from '@/hooks/useAutoDismiss'
 
-import { ToastContext } from './toast'
+import { type ToastAction, ToastContext } from './toast'
 
 const TOAST_MS = 4000
 
-/** One toast at a time, above the tab bar, for 4 s (docs/ui.md §5.2). */
+/** One toast at a time, above the tab bar, for 4 s (docs/ui.md §5.2), maybe with an action
+ * such as Undo. */
 export function ToastProvider({ children }: { children: ReactNode }) {
-  const [toast, setToast] = useState<{ message: string; key: number } | null>(null)
+  const [toast, setToast] = useState<{
+    message: string
+    action: ToastAction | undefined
+    key: number
+  } | null>(null)
   useAutoDismiss(toast, TOAST_MS, () => setToast(null))
-  const show = useCallback((message: string) => setToast({ message, key: Date.now() }), [])
+  const show = useCallback(
+    (message: string, action?: ToastAction) => setToast({ message, action, key: Date.now() }),
+    [],
+  )
 
   return (
     <ToastContext value={show}>
@@ -19,6 +27,18 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         {toast && (
           <p className="toast" key={toast.key}>
             {toast.message}
+            {toast.action && (
+              <button
+                type="button"
+                className="toast-action"
+                onClick={() => {
+                  toast.action?.run()
+                  setToast(null)
+                }}
+              >
+                {toast.action.label}
+              </button>
+            )}
           </p>
         )}
       </div>

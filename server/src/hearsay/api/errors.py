@@ -5,6 +5,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from hearsay.errors import HearsayError
+from hearsay.extract.openlibrary import OpenLibraryError
 from hearsay.feeds.parser import FeedError
 from hearsay.feeds.service import AlreadySubscribedError
 
@@ -12,6 +13,7 @@ from hearsay.feeds.service import AlreadySubscribedError
 STATUS: dict[type[HearsayError], int] = {
     FeedError: 422,
     AlreadySubscribedError: 409,
+    OpenLibraryError: 502,  # the lookup's source is down: not this request's fault
 }
 
 

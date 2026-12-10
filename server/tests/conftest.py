@@ -70,6 +70,8 @@ class FakeWeb:
     """The internet as the server sees it: podcast hosts and their artwork, by URL."""
 
     routes: dict[str, Route] = field(default_factory=dict)
+    # Routes for a URL whatever its query string, when no route is for the exact URL.
+    paths: dict[str, Route] = field(default_factory=dict)
     requests: list[httpx2.Request] = field(default_factory=list)
 
     def feed(self, url: str, body: str | bytes, etag: str | None = None) -> None:
@@ -104,9 +106,10 @@ class FakeWeb:
     def handler(self, request: httpx2.Request) -> httpx2.Response:
         self.requests.append(request)
         url = str(request.url)
-        if url not in self.routes:
+        route = self.routes.get(url) or self.paths.get(url.split("?", maxsplit=1)[0])
+        if route is None:
             return httpx2.Response(404, text="not found")
-        return self.routes[url](request)
+        return route(request)
 
     def client(self) -> httpx2.AsyncClient:
         return httpx2.AsyncClient(

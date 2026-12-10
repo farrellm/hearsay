@@ -96,7 +96,10 @@ describe('Transcription on the episode screen', () => {
         stage: 'download',
         task: 'pending',
         last_error: 'HTTP 503 from cdn.example',
-        retry_at: new Date(Date.now() + 3_600_000).toISOString(),
+        // In an hour, but today, so it's said as a time alone even late in the evening.
+        retry_at: new Date(
+          Math.min(Date.now() + 3_600_000, new Date().setHours(23, 59, 0, 0)),
+        ).toISOString(),
       }),
       episodeDetail(3, { stage: 'download', task: 'pending', now: true }),
     )

@@ -3,7 +3,7 @@
 
 import { keepPreviousData, queryOptions } from '@tanstack/react-query'
 
-import { api, type SearchRequest } from './client'
+import { api, type BookSort, type SearchRequest } from './client'
 
 export const queries = {
   health: () =>
@@ -40,4 +40,18 @@ export const queries = {
     }),
   /** The names given to speakers, for the speaker filter. */
   speakers: () => queryOptions({ queryKey: ['speakers'], queryFn: api.speakers }),
+  /** The Books tab and a book's page, all under `entities`: what changes one (a lookup, a
+   * scan, a pick) refreshes them all. */
+  books: (sort: BookSort) =>
+    queryOptions({ queryKey: ['entities', 'books', sort], queryFn: () => api.books(sort) }),
+  book: (id: number) =>
+    queryOptions({ queryKey: ['entities', 'book', id], queryFn: () => api.book(id) }),
+  /** Open Library's works for what you typed into the book picker. */
+  lookupBooks: (q: string) =>
+    queryOptions({
+      queryKey: ['lookup', q],
+      queryFn: () => api.lookupBooks(q),
+      enabled: q.trim() !== '',
+      staleTime: Infinity,
+    }),
 }

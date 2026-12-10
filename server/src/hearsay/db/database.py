@@ -16,6 +16,8 @@ from hearsay.db.rows import (
     ChunkFields,
     ChunkHit,
     ChunkSegment,
+    EntityRow,
+    EntitySummary,
     EpisodeDetail,
     EpisodeFields,
     EpisodeRow,
@@ -29,6 +31,7 @@ from hearsay.db.rows import (
     ImageRow,
     ItemFields,
     ItemRow,
+    MentionRow,
     NewTranscript,
     PlaybackRow,
     Policy,
@@ -37,9 +40,11 @@ from hearsay.db.rows import (
     SegmentFields,
     SessionRow,
     SessionUpdate,
+    Sort,
     SpeakerRow,
     TaskRow,
     TranscriptRow,
+    Work,
     WorkRow,
 )
 from hearsay.db.schema import migrate, schema_version
@@ -952,39 +957,50 @@ class Database:
         model: str,
     ) -> int:
         """Make `items` the transcript's mentions of `kind`, in place of an earlier scan's, and
-        record the scan. A mention you hid stays hidden in the new scan when it matches one
-        there (same key, within a minute). Returns how many were stored. Call inside a
-        transaction."""
-        hidden = [
-            (r["key"], r["t"])
-            for r in self.conn.execute(
-                "SELECT key, t FROM items WHERE transcript_id = ? AND kind = ? AND hidden",
-                [transcript_id, kind],
-            )
-        ]
+        record the scan. Each mention is linked to the entity its name is of (a new, pending
+        one for a new name). A mention you hid stays hidden, and one you linked to another
+        book stays linked, when it matches one in the new scan (same key or entity, within a
+        minute). Returns how many were stored. Call inside a transaction."""
+        kept = self.conn.execute(
+            "SELECT key, entity_id, t, hidden, linked FROM items"
+            " WHERE transcript_id = ? AND kind = ? AND (hidden OR linked)",
+            [transcript_id, kind],
+        ).fetchall()
         self.conn.execute(
             "DELETE FROM items WHERE transcript_id = ? AND kind = ?", [transcript_id, kind]
         )
         ts = now()
-        rows = [
-            (
-                episode_id,
-                transcript_id,
-                kind,
-                i["key"],
-                json.dumps(i["data"]),
-                i["t"],
-                i["quote"],
-                prompt_version,
-                model,
-                any(k == i["key"] and abs(t - i["t"]) <= SAME_MENTION_S for k, t in hidden),
-                ts,
+        rows = []
+        for i in items:
+            entity = self._name_entity(kind, i["key"], i["data"])
+            same = [
+                k
+                for k in kept
+                if (k["key"] == i["key"] or k["entity_id"] == entity)
+                and abs(k["t"] - i["t"]) <= SAME_MENTION_S
+            ]
+            linked = next((k["entity_id"] for k in same if k["linked"] and k["entity_id"]), None)
+            rows.append(
+                (
+                    episode_id,
+                    transcript_id,
+                    kind,
+                    i["key"],
+                    json.dumps(i["data"]),
+                    i["t"],
+                    i["quote"],
+                    prompt_version,
+                    model,
+                    any(k["hidden"] for k in same),
+                    linked or entity,
+                    linked is not None,
+                    ts,
+                )
             )
-            for i in items
-        ]
         self.conn.executemany(
             "INSERT INTO items (episode_id, transcript_id, kind, key, data, t, quote,"
-            " prompt_version, model, hidden, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " prompt_version, model, hidden, entity_id, linked, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             rows,
         )
         self.conn.execute(
@@ -1037,6 +1053,223 @@ class Database:
         return [
             ItemRow(
                 id=r["id"], kind=r["kind"], t=r["t"], quote=r["quote"], data=json.loads(r["data"])
+            )
+            for r in rows
+        ]
+
+    # -- books (design.md §6.2, §7.2 `entities`) ---------------------------------------------
+
+    def _name_entity(self, kind: str, key: str, data: Mapping[str, Any]) -> int:
+        """The entity a name is of, made (pending its lookup) the first time it's seen."""
+        row = self.conn.execute(
+            "SELECT entity_id FROM entity_names WHERE kind = ? AND key = ?", [kind, key]
+        ).fetchone()
+        if row is not None:
+            return int(row[0])
+        ts = now()
+        author = data.get("author")
+        cur = self.conn.execute(
+            "INSERT INTO entities (kind, title, author, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?)",
+            [kind, str(data.get("title") or data.get("name") or key), author or None, ts, ts],
+        )
+        assert cur.lastrowid is not None
+        self.conn.execute(
+            "INSERT INTO entity_names (kind, key, entity_id) VALUES (?, ?, ?)",
+            [kind, key, cur.lastrowid],
+        )
+        return cur.lastrowid
+
+    def link_unlinked(self) -> int:
+        """Link each mention stored without an entity (before there were any) to its name's.
+        Returns how many were linked."""
+        with self.transaction():
+            rows = self.conn.execute(
+                "SELECT id, kind, key, data FROM items WHERE entity_id IS NULL ORDER BY id"
+            ).fetchall()
+            for r in rows:
+                entity = self._name_entity(r["kind"], r["key"], json.loads(r["data"]))
+                self.conn.execute("UPDATE items SET entity_id = ? WHERE id = ?", [entity, r["id"]])
+        return len(rows)
+
+    def entity(self, entity_id: int) -> EntityRow | None:
+        row = self.conn.execute(
+            "SELECT id, kind, state, title, author, ref, year, cover, image, candidates, attempts"
+            " FROM entities WHERE id = ?",
+            [entity_id],
+        ).fetchone()
+        if row is None:
+            return None
+        entity = cast("EntityRow", dict(row))
+        entity["candidates"] = json.loads(row["candidates"]) if row["candidates"] else []
+        return entity
+
+    def due_entity(self, kind: str, at: str) -> EntityRow | None:
+        """The next entity of `kind` waiting for its lookup, if one is due by `at`."""
+        row = self.conn.execute(
+            "SELECT id FROM entities WHERE kind = ? AND state = 'pending'"
+            " AND (retry_at IS NULL OR retry_at <= ?) ORDER BY retry_at IS NOT NULL, id LIMIT 1",
+            [kind, at],
+        ).fetchone()
+        return None if row is None else self.entity(row[0])
+
+    def next_entity_retry(self, kind: str) -> str | None:
+        """When the soonest lookup waiting out a failure is due."""
+        row = self.conn.execute(
+            "SELECT min(retry_at) FROM entities WHERE kind = ? AND state = 'pending'", [kind]
+        ).fetchone()
+        return row[0] if row else None
+
+    def resolve_entity(self, entity_id: int, work: Work, title: str | None = None) -> int:
+        """Make the entity the Open Library work `work` (shown as `title`, or the work's). If
+        another entity already is, this one is merged into it: its mentions and names move
+        there. Returns the entity that is the work now."""
+        with self.transaction():
+            other = self.conn.execute(
+                "SELECT id FROM entities WHERE ref = ? AND id != ?"
+                " AND kind = (SELECT kind FROM entities WHERE id = ?)",
+                [work["ref"], entity_id, entity_id],
+            ).fetchone()
+            if other is not None:
+                self._merge(entity_id, other[0])
+                return int(other[0])
+            self.conn.execute(
+                "UPDATE entities SET state = 'resolved', ref = ?, title = ?, author = ?, year = ?,"
+                " image = CASE WHEN cover IS ? THEN image END, cover = ?, candidates = NULL,"
+                " retry_at = NULL, last_error = NULL, updated_at = ? WHERE id = ?",
+                [
+                    work["ref"],
+                    title or work["title"],
+                    work["author"],
+                    work["year"],
+                    work["cover"],
+                    work["cover"],
+                    now(),
+                    entity_id,
+                ],
+            )
+            return entity_id
+
+    def _merge(self, source: int, into: int) -> None:
+        self.conn.execute("UPDATE items SET entity_id = ? WHERE entity_id = ?", [into, source])
+        self.conn.execute(
+            "UPDATE entity_names SET entity_id = ? WHERE entity_id = ?", [into, source]
+        )
+        self.conn.execute("DELETE FROM entities WHERE id = ?", [source])
+
+    def unresolve_entity(
+        self, entity_id: int, candidates: list[Work], error: str | None = None
+    ) -> None:
+        """No work matched well enough: keep the book as its mentions name it, with the works
+        that came closest, for you to pick from."""
+        self.conn.execute(
+            "UPDATE entities SET state = 'unresolved', candidates = ?, retry_at = NULL,"
+            " last_error = ?, updated_at = ? WHERE id = ?",
+            [json.dumps(candidates), error, now(), entity_id],
+        )
+
+    def entity_failed(self, entity_id: int, error: str, retry_at: str) -> None:
+        """The lookup failed (Open Library didn't answer); it's tried again at `retry_at`."""
+        self.conn.execute(
+            "UPDATE entities SET attempts = attempts + 1, retry_at = ?, last_error = ?,"
+            " updated_at = ? WHERE id = ?",
+            [retry_at, error, now(), entity_id],
+        )
+
+    def set_entity_image(self, entity_id: int, cover: int, sha256: str) -> None:
+        """The cover, cached, if it's still the entity's."""
+        self.conn.execute(
+            "UPDATE entities SET image = ? WHERE id = ? AND cover = ?", [sha256, entity_id, cover]
+        )
+
+    def entity_for_work(self, kind: str, work: Work) -> int:
+        """The entity that is the work, made if there's none yet."""
+        row = self.conn.execute(
+            "SELECT id FROM entities WHERE kind = ? AND ref = ?", [kind, work["ref"]]
+        ).fetchone()
+        if row is not None:
+            return int(row[0])
+        ts = now()
+        cur = self.conn.execute(
+            "INSERT INTO entities (kind, state, title, author, ref, year, cover, created_at,"
+            " updated_at) VALUES (?, 'resolved', ?, ?, ?, ?, ?, ?, ?)",
+            [kind, work["title"], work["author"], work["ref"], work["year"], work["cover"], ts, ts],
+        )
+        assert cur.lastrowid is not None
+        return cur.lastrowid
+
+    def item(self, item_id: int) -> dict[str, Any] | None:
+        """A mention's kind, entity and whether it's hidden."""
+        row = self.conn.execute(
+            "SELECT id, kind, entity_id, hidden, linked FROM items WHERE id = ?", [item_id]
+        ).fetchone()
+        return None if row is None else dict(row)
+
+    def hide_item(self, item_id: int, *, hidden: bool) -> None:
+        self.conn.execute("UPDATE items SET hidden = ? WHERE id = ?", [hidden, item_id])
+
+    def link_item(self, item_id: int, entity_id: int) -> None:
+        """You said which book the mention is of: it stays so when scanned again."""
+        self.conn.execute(
+            "UPDATE items SET entity_id = ?, linked = 1 WHERE id = ?", [entity_id, item_id]
+        )
+
+    # The mentions a book's count and page are made of: shown, and on current transcripts.
+    _SHOWN = (
+        " JOIN items i ON i.entity_id = n.id AND NOT i.hidden"
+        " JOIN transcripts r ON r.id = i.transcript_id AND r.is_current"
+        " JOIN episodes e ON e.id = i.episode_id"
+    )
+
+    def entities(self, kind: str, sort: Sort = "recent") -> list[EntitySummary]:
+        """The books mentioned anywhere in the library, newest mention first, or the most
+        mentioned (in the most episodes) first."""
+        order = (
+            "last_at DESC, n.id DESC"
+            if sort == "recent"
+            else "episodes DESC, count(*) DESC, last_at DESC, n.id DESC"
+        )
+        rows = self.conn.execute(
+            "SELECT n.id, n.state, n.title, n.author, n.image,"  # noqa: S608 - fixed SQL
+            " count(DISTINCT i.episode_id) AS episodes,"
+            " count(DISTINCT CASE WHEN json_extract(i.data, '$.sentiment') = 'recommends'"
+            " THEN i.episode_id END) AS recommended,"
+            " max(coalesce(e.published_at, e.created_at)) AS last_at"
+            f" FROM entities n{self._SHOWN} WHERE n.kind = ? GROUP BY n.id ORDER BY {order}",
+            [kind],
+        )
+        return [cast("EntitySummary", dict(r)) for r in rows]
+
+    def entity_mentions(self, entity_id: int) -> list[MentionRow]:
+        """The book's shown mentions, newest episode first, in the order they come in each."""
+        rows = self.conn.execute(
+            "SELECT i.id, i.episode_id, e.title AS episode_title, f.title AS feed_title,"  # noqa: S608
+            " e.published_at, coalesce(ei.sha256, fi.sha256) AS artwork, i.t, i.quote, i.data,"
+            " sp.label, sp.name, sp.guessed"
+            f" FROM entities n{self._SHOWN}"
+            " JOIN feeds f ON f.id = e.feed_id"
+            " LEFT JOIN images ei ON ei.url = e.image"
+            " LEFT JOIN images fi ON fi.url = f.image"
+            " LEFT JOIN speakers sp ON sp.transcript_id = i.transcript_id"
+            " AND sp.label = json_extract(i.data, '$.speaker')"
+            " WHERE n.id = ?"
+            " ORDER BY coalesce(e.published_at, e.created_at) DESC, e.id DESC, i.t, i.id",
+            [entity_id],
+        )
+        return [
+            MentionRow(
+                id=r["id"],
+                episode_id=r["episode_id"],
+                episode_title=r["episode_title"],
+                feed_title=r["feed_title"],
+                published_at=r["published_at"],
+                artwork=r["artwork"],
+                t=r["t"],
+                quote=r["quote"],
+                data=json.loads(r["data"]),
+                speaker=None
+                if r["label"] is None
+                else SpeakerRow(label=r["label"], name=r["name"], guessed=bool(r["guessed"])),
             )
             for r in rows
         ]

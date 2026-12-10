@@ -14,6 +14,7 @@ from hearsay.events import EventBus
 from hearsay.extract.hosted import AnthropicProvider
 from hearsay.extract.kinds import KINDS
 from hearsay.extract.provider import Provider
+from hearsay.extract.resolve import Resolver
 from hearsay.extract.stage import Extracts
 from hearsay.feeds.fetch import http_client
 from hearsay.feeds.service import Feeds
@@ -49,6 +50,7 @@ class Services:
     embedder: Embedder
     indexes: Indexes
     vectors: VectorIndex
+    resolver: Resolver
     # One runner per kind of mention; none when no extraction provider is configured.
     extracts: list[Extracts] = field(default_factory=list)
     # Run the poller, the stage runners and the GPU scheduler (tests drive them themselves).
@@ -67,6 +69,7 @@ class Services:
             self.transcriber.run,
             self.indexes.run,
             *(e.run for e in self.extracts),
+            self.resolver.run,
         ):
             self._tasks.append(asyncio.create_task(runner()))
 
@@ -149,8 +152,15 @@ def build_services(  # noqa: PLR0913 - tests replace the outside world, piece by
         provider = AnthropicProvider.from_key_file(
             config.anthropic.api_key_file, config.anthropic.model
         )
+    resolver = Resolver(db, http, images, lambda: bus.publish({"type": "books"}))
+
+    def scanned(episode_id: int) -> None:
+        """A scan finished (or failed): new names of books get looked up."""
+        changed(episode_id)
+        resolver.wake()
+
     extracts = (
-        [Extracts(db, kind, provider, queued, changed) for kind in KINDS.values()]
+        [Extracts(db, kind, provider, queued, scanned) for kind in KINDS.values()]
         if provider is not None
         else []
     )
@@ -182,6 +192,7 @@ def build_services(  # noqa: PLR0913 - tests replace the outside world, piece by
         embedder=embedder,
         indexes=indexes,
         vectors=VectorIndex(db, embedder.model),
+        resolver=resolver,
         extracts=extracts,
         background=background,
     )

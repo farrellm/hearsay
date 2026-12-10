@@ -7,6 +7,7 @@ import type { Moment, SearchEpisode, SearchMode } from '@/api/client'
 import { queries } from '@/api/queries'
 import { Artwork } from '@/components/Artwork'
 import { speakerName } from '@/features/transcript/model'
+import { useDebounced } from '@/hooks/useDebounced'
 import { formatClock, formatDate } from '@/lib/format'
 
 import { FilterSheet } from './FilterSheet'
@@ -257,13 +258,4 @@ function MomentRow({ moment, onOpen }: { moment: Moment; onOpen: () => void }) {
       </q>
     </button>
   )
-}
-
-function useDebounced<T>(value: T, ms: number): T {
-  const [settled, setSettled] = useState(value)
-  useEffect(() => {
-    const timer = setTimeout(() => setSettled(value), ms)
-    return () => clearTimeout(timer)
-  }, [value, ms])
-  return settled
 }

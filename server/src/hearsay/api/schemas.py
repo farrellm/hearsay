@@ -78,3 +78,26 @@ class SearchParams(BaseModel):
             speaker=(self.speaker or "").strip() or None,
         )
         return Search(self.q.strip(), self.mode, filters, self.limit, self.offset)
+
+
+class BookWork(Body):
+    """An Open Library work, as a lookup offered it (design.md §6.2)."""
+
+    ref: str = Field(pattern=r"^/works/OL\d+W$", max_length=40)
+    title: str = Field(min_length=1, max_length=500)
+    author: str | None = Field(default=None, max_length=500)
+    year: int | None = Field(default=None, ge=-5000, le=3000)
+    cover: int | None = Field(default=None, gt=0)
+
+
+class Pick(Body):
+    """Which book this is: a book's every mention, or one mention."""
+
+    book: BookWork
+
+
+class ItemPatch(Body):
+    """Hide a mention ("Not a book mention") or show it again, or say which book it's of."""
+
+    hidden: bool | None = None
+    book: BookWork | None = None

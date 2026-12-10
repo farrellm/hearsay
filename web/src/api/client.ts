@@ -212,6 +212,65 @@ interface BookMention {
 /** Something the LLM found in an episode (design.md §6): books, for now. */
 export type Mention = BookMention
 
+/** How far a book's lookup on Open Library got: not yet, found, or no good match. */
+export type BookState = 'pending' | 'resolved' | 'unresolved'
+export type BookSort = 'recent' | 'mentions'
+
+/** A book on Open Library, as a lookup offers it. */
+export interface Work {
+  /** Its key: "/works/OL123W". */
+  ref: string
+  title: string
+  author: string | null
+  year: number | null
+  cover: number | null
+}
+
+/** A row of the Books tab. */
+export interface BookSummary {
+  id: number
+  state: BookState
+  title: string
+  author: string | null
+  /** The cached cover. */
+  image: string | null
+  /** Episodes mentioning it, and how many of those recommend it. */
+  episodes: number
+  recommended: number
+  /** The newest of those episodes' publication. */
+  last_at: string | null
+}
+
+/** A mention, as a book's page lists it. */
+export interface BookMentionRow {
+  id: number
+  episode_id: number
+  episode_title: string | null
+  feed_title: string | null
+  published_at: string | null
+  artwork: string | null
+  t: number
+  quote: string
+  data: BookMention['data']
+  /** The speaker it's by, as the episode names them. */
+  speaker: Speaker | null
+}
+
+export interface BookDetail {
+  id: number
+  state: BookState
+  title: string
+  author: string | null
+  year: number | null
+  image: string | null
+  /** For an unresolved book: the works that came closest. */
+  candidates: Work[]
+  /** Its page on Open Library, once resolved. */
+  url: string | null
+  /** Newest episode first. */
+  mentions: BookMentionRow[]
+}
+
 export interface TranscribeProgress {
   status: 'uploading' | 'queued' | 'running'
   stage: 'decode' | 'asr' | 'align' | 'diarize' | 'assemble' | null
@@ -441,6 +500,20 @@ export const api = {
   search: (search: SearchRequest, limit: number) =>
     request<SearchResults>('GET', `/search?${searchQuery(search, limit)}`),
   speakers: () => request<string[]>('GET', '/speakers'),
+  books: (sort: BookSort) => request<BookSummary[]>('GET', `/entities?kind=book&sort=${sort}`),
+  book: (id: number) => request<BookDetail>('GET', `/entities/${id}`),
+  lookupBooks: (q: string) =>
+    request<Work[]>('GET', `/entities/lookup?${new URLSearchParams({ kind: 'book', q })}`),
+  /** This book is `work`; answers with the book it is now (another, after a merge). */
+  pickBook: (id: number, work: Work) =>
+    request<{ id: number }>('PATCH', `/entities/${id}`, { book: work }),
+  /** Hide a mention or show it again, or link it to another book. */
+  changeMention: (id: number, change: { hidden?: boolean; book?: Work }) =>
+    request<{ id: number; entity_id: number | null; hidden: boolean }>(
+      'PATCH',
+      `/items/${id}`,
+      change,
+    ),
 }
 
 /** Save the place as the page goes away: a beacon outlives the page, where fetch may not. */

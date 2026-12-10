@@ -1,8 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+import type { BookSort } from '@/api/client'
 import { queries } from '@/api/queries'
 import { ToastProvider } from '@/components/Toast'
+import { BookScreen } from '@/features/books/BookScreen'
+import { BooksScreen } from '@/features/books/BooksScreen'
 import { LibraryScreen } from '@/features/library/LibraryScreen'
 import { SettingsScreen } from '@/features/library/SettingsScreen'
 import { ShowScreen } from '@/features/library/ShowScreen'
@@ -24,6 +27,9 @@ import { useServerEvents } from './useServerEvents'
 /** Where the Library tab is: the list of shows, one show, or settings. */
 type LibraryView = { kind: 'shows' } | { kind: 'show'; id: number } | { kind: 'settings' }
 
+/** Where the Books tab is: the list of books, or one book. */
+type BooksView = { kind: 'list' } | { kind: 'book'; id: number }
+
 /** The app shell (docs/ui.md §3): header, the current tab's screen, the player and the tab
  * bar. */
 export function App() {
@@ -39,6 +45,8 @@ export function App() {
 function Shell() {
   const [tab, setTab] = useState<Tab>('Library')
   const [library, setLibrary] = useState<LibraryView>({ kind: 'shows' })
+  const [books, setBooks] = useState<BooksView>({ kind: 'list' })
+  const [bookSort, setBookSort] = useState<BookSort>('recent')
   // Kept here, not in the Search tab, so a search is still there when you come back to it.
   const [query, setQuery] = useState('')
   const [searchOptions, setSearchOptions] = useState<SearchOptions>(DEFAULT_OPTIONS)
@@ -47,7 +55,9 @@ function Shell() {
   const health = useQuery(queries.health())
   useServerEvents()
   const toShows = () => setLibrary({ kind: 'shows' })
-  const nested = tab === 'Library' && library.kind !== 'shows'
+  const toBooks = () => setBooks({ kind: 'list' })
+  const nestedBook = tab === 'Books' && books.kind === 'book'
+  const nested = (tab === 'Library' && library.kind !== 'shows') || nestedBook
   const playerOpen = episode !== null && player.episode?.id === episode.id
   const headerRef = useRef<HTMLElement>(null)
   const dockRef = useRef<HTMLDivElement>(null)
@@ -62,8 +72,8 @@ function Shell() {
             ‹ {nested || tab !== 'Library' ? 'Back' : 'Library'}
           </button>
         ) : nested ? (
-          <button type="button" className="back" onClick={toShows}>
-            ‹ Library
+          <button type="button" className="back" onClick={nestedBook ? toBooks : toShows}>
+            ‹ {nestedBook ? 'Books' : 'Library'}
           </button>
         ) : (
           <h1>{tab}</h1>
@@ -101,6 +111,21 @@ function Shell() {
             onOpenEpisode={openEpisode}
             onBack={toShows}
           />
+        ) : tab === 'Books' ? (
+          books.kind === 'book' ? (
+            <BookScreen
+              key={books.id}
+              id={books.id}
+              onOpenBook={(id) => setBooks({ kind: 'book', id })}
+              onOpenMoment={openEpisode}
+            />
+          ) : (
+            <BooksScreen
+              sort={bookSort}
+              onSort={setBookSort}
+              onOpenBook={(id) => setBooks({ kind: 'book', id })}
+            />
+          )
         ) : (
           <Screen
             tab={tab}
@@ -124,10 +149,11 @@ function Shell() {
               aria-current={t === tab && !episode ? 'page' : undefined}
               onClick={() => {
                 // Over an episode, the tab you're on closes it, back to where you were; any
-                // other time, Library goes back to the list of shows.
+                // other time, Library and Books go back to their lists.
                 const back = episode !== null && t === tab
                 if (episode) closeEpisode()
                 if (t === 'Library' && !back) toShows()
+                if (t === 'Books' && !back) toBooks()
                 setTab(t)
               }}
             >
@@ -201,7 +227,7 @@ function Screen({
   search,
   onOpenEpisode,
 }: {
-  tab: Exclude<Tab, 'Library'>
+  tab: Exclude<Tab, 'Library' | 'Books'>
   search: {
     query: string
     onQuery: (q: string) => void
@@ -213,13 +239,6 @@ function Screen({
   switch (tab) {
     case 'Search':
       return <SearchScreen {...search} onOpenMoment={onOpenEpisode} />
-    case 'Books':
-      return (
-        <section className="empty">
-          <h2>No books yet</h2>
-          <p>Books mentioned in episodes will be listed here.</p>
-        </section>
-      )
     case 'Up Next':
       return <UpNextScreen onOpenEpisode={onOpenEpisode} />
   }

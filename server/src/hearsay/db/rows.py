@@ -381,3 +381,61 @@ class ItemRow(TypedDict):
     t: float  # on the current transcript
     quote: str
     data: dict[str, Any]
+
+
+EntityState = Literal["pending", "resolved", "unresolved"]
+Sort = Literal["recent", "mentions"]
+
+
+class Work(TypedDict):
+    """A book on Open Library: one of its works, as a lookup finds it."""
+
+    ref: str  # the work's key, "/works/OL123W"
+    title: str
+    author: str | None
+    year: int | None  # first published
+    cover: int | None  # Open Library's cover id
+
+
+class EntityRow(TypedDict):
+    """A book (design.md §7.2 `entities`), as looked up so far."""
+
+    id: int
+    kind: str
+    state: EntityState
+    title: str
+    author: str | None
+    ref: str | None
+    year: int | None
+    cover: int | None
+    image: str | None  # the cached cover's hash
+    candidates: list[Work]  # an unresolved book's likeliest works; else empty
+    attempts: int
+
+
+class EntitySummary(TypedDict):
+    """A row of the Books tab: a book and how often it comes up."""
+
+    id: int
+    state: EntityState
+    title: str
+    author: str | None
+    image: str | None
+    episodes: int  # episodes mentioning it
+    recommended: int  # of those, the ones where someone recommends it
+    last_at: str | None  # the newest of those episodes' publication
+
+
+class MentionRow(TypedDict):
+    """A mention as a book's page lists it: its episode, moment and who brought it up."""
+
+    id: int
+    episode_id: int
+    episode_title: str | None
+    feed_title: str | None
+    published_at: str | None
+    artwork: str | None
+    t: float
+    quote: str
+    data: dict[str, Any]
+    speaker: SpeakerRow | None  # the transcript's speaker it's by, named as the episode names it

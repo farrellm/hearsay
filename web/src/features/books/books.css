@@ -1,0 +1,171 @@
+/* The Books tab and a book's page (docs/ui.md §4.4). */
+
+.books-tools {
+  padding: 4px 0 8px;
+}
+
+.book-title {
+  font-family: var(--serif);
+  font-size: var(--t-body);
+  line-height: var(--t-body-lh);
+  font-weight: 600;
+}
+
+.book-row {
+  align-items: flex-start;
+}
+
+/* A cover keeps a book's proportions (2:3), whatever the image's; the "?" sits on its corner
+   when Open Library didn't match it. */
+.cover {
+  position: relative;
+  flex: none;
+  border-radius: 3px;
+  background: var(--rule);
+}
+
+.cover img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  object-fit: cover;
+}
+
+.cover-small {
+  width: 40px;
+  height: 60px;
+}
+
+.cover-large {
+  width: 96px;
+  height: 144px;
+}
+
+.cover-mark {
+  position: absolute;
+  right: -6px;
+  bottom: -6px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 2px solid var(--paper);
+  border-radius: 999px;
+  background: var(--graphite);
+  color: var(--paper);
+  font-size: var(--t-xs);
+  line-height: 1;
+  font-weight: 700;
+}
+
+/* ── A book ─────────────────────────────────────────────────────────────────── */
+
+.book-head {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+  padding-bottom: 8px;
+}
+
+.book-facts {
+  display: grid;
+  gap: 2px;
+  justify-items: start;
+  min-width: 0;
+}
+
+.book-facts h2 {
+  font-family: var(--serif);
+  font-size: var(--t-xl);
+  line-height: var(--t-xl-lh);
+  font-weight: 600;
+}
+
+.book .hint.alert {
+  color: var(--alert);
+}
+
+.which {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  padding: 16px 0;
+  border-top: 1px solid var(--rule);
+}
+
+.which h3 {
+  font-family: var(--serif);
+  font-size: var(--t-lg);
+  line-height: var(--t-lg-lh);
+  font-weight: 600;
+}
+
+.which .works {
+  justify-self: stretch;
+}
+
+.book-mentions {
+  margin-top: 16px;
+  border-top: 1px solid var(--rule);
+}
+
+.book-mention {
+  display: flex;
+  align-items: flex-start;
+}
+
+.mention-open {
+  display: grid;
+  flex: 1;
+  gap: 6px;
+  min-width: 0;
+  padding: 12px 0 12px var(--gutter);
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.mention-episode {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+
+.mention-line {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+
+.mention-open q {
+  font-family: var(--serif);
+  font-size: var(--t-body);
+  line-height: var(--t-body-lh);
+  overflow-wrap: anywhere;
+}
+
+.mention-more {
+  flex: none;
+  width: 44px;
+  min-height: 44px;
+  margin: 12px 4px 0 0;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--pen);
+  font-size: var(--t-lg);
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .mention-open:hover {
+    background: var(--rule);
+  }
+}
+
+.picker-field {
+  width: 100%;
+  margin-bottom: 8px;
+}

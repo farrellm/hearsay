@@ -51,7 +51,17 @@ stage and backfilled at start; books show on the episode screen, each opening it
 tested against a fake provider and a mocked Claude API. Extraction stays off until
 `[anthropic] api_key_file` is set. Its check (books from every new transcript, on the phone)
 starts once a key is configured and it's deployed: the 18 transcripts on the server then take
-about 440k input tokens, each in one window.
+about 440k input tokens, each in one window. M4.2 (books) is built: every mention is linked to
+a book by its name, each new name is looked up on Open Library in the background (covers
+cached), names that are the same work roll up into one book, and the Books tab, a book's page,
+the "Which book is this?" picker, hiding (with Undo) and moving a mention to another book are
+in the app. Against the live Open Library (`server/bench/book_resolution.py`: 43 podcast-style
+mentions of 35 books in 17 episodes, under 37 names, some with subtitles or misheard authors),
+41 of the 42 labelled mentions resolved to the right work and none to a wrong one; the one
+left was misheard in both title and author ("The Powerbroker" by "Robert Carro"), and stays a
+"?" book until picked. A book not on Open Library stayed unresolved, and every other book was
+one row holding all its episodes. Its check on the real library waits for M4.1's extraction to
+run there.
 
 ## 1. Overview
 
@@ -412,10 +422,20 @@ alone.
   hallucinated items. "Near" is 1 min before to 2 min after. "Matches" means at least 3 words,
   with 80% of them in order in the transcript (a word the model tidied is fine, a paraphrase
   isn't). An item's `t` is the start of the segment the quote begins in.
-- **Book resolution:** query the Open Library search API by title and author. Accept the top
-  hit when it matches above a threshold, storing the work id, canonical title, author and
-  cover. Otherwise keep it unresolved, shown with a "?" that you can fix by picking from the
-  candidates. The same book mentioned in many episodes rolls up to one row in the Books view.
+- **Book resolution** (`extract/resolve.py`, `extract/openlibrary.py`): each mention is linked,
+  as it's stored, to the book its normalized title is of (a new, pending one the first time
+  the name is seen). Pending books are looked up in the background, one a second: Open
+  Library's search by title and author, top 10. Of the works whose title matches the
+  mention's (as keys, 90% alike) and whose author, when one was said, shares the surname (80%
+  alike), the one with the most editions is taken: study guides rank above the book itself,
+  and one-edition copies of a classic above the real work. A misheard author falls back to the
+  title alone. A match stores the work id, title (as mentioned, when it's the same title),
+  author, year and cover (cached); a name that turns out to be a work another book already is
+  merges into it, so the same book under several names is one row in the Books view. No match
+  keeps it unresolved, shown with a "?", with the top 5 works by title to pick from, or a
+  search of Open Library. A failed lookup retries on the stages' backoff, then is left
+  unresolved. Picking a work for a book resolves (or merges) it, and its name follows; a single
+  mention can be moved to another book, or hidden.
 - Extraction results are versioned by (prompt version, model). Changing a prompt can re-run
   that kind over the library as a background job.
 
@@ -488,7 +508,8 @@ data/
   Labels are not stable across transcript versions (§5.1).
 - **`items`**: id, episode_id, transcript_id, kind, key (the normalized name, such as a
   book's title without case, accents, a leading article or a subtitle), data (JSON), t, quote,
-  entity_id? (M4.2), prompt_version, model, hidden (bool, for "this is wrong"). `t` is only
+  entity_id, linked (you moved it to this entity), prompt_version, model, hidden (bool, for
+  "this is wrong"). A rescan of the same transcript keeps `hidden` and `linked`. `t` is only
   valid on its own transcript. Queries show only items from the current transcript. A new transcript version
   queues re-extraction, and `hidden` and manual entity links carry over to the new items that
   match (kind, entity or normalized title, t within 60 s).
@@ -497,8 +518,11 @@ data/
   version or the model changing leaves rows that don't match, so the stage scans those
   transcripts again in the background. A transcript scanned with the current pair isn't sent
   again when the index stage queues it a second time.
-- **`entities`**: id, kind (`book`, …), canonical (JSON: title, author, Open Library id,
-  cover), plus a mention count (a view).
+- **`entities`**: id, kind (`book`, …), state (`pending`, `resolved`, `unresolved`), title,
+  author, ref (the Open Library work, unique per kind), year, cover (Open Library's id), image
+  (the cached cover), candidates (JSON, for unresolved ones), attempts, retry_at, last_error.
+  Mention and episode counts are computed by the Books queries, over shown mentions of current
+  transcripts. **`entity_names`**: kind, key → entity_id: the lookup is made once per name.
 - **`playback`**: episode_id, position_s, speed, finished, updated_at. **`queue`** (Up Next):
   position, episode_id.
 - **`sessions`**: id, gpu, started_at, ready_at, ended_at, end_reason, unit_rate,
@@ -640,8 +664,10 @@ GPU's measured unit rate).
 | GET/PUT | `/api/queue` | Up Next |
 | GET | `/api/search?q=&mode=&feed=&from=&to=&speaker=` | Grouped results (§8); `mode` is `both` (default), `exact` or `meaning` |
 | GET | `/api/speakers` | The names given to speakers, for the speaker filter |
-| GET | `/api/entities?kind=book` | Books and similar lists; `GET /api/entities/{id}` lists mentions |
-| PATCH | `/api/items/{id}` | Hide, or re-link to another entity |
+| GET | `/api/entities?kind=book&sort=` | Books and similar lists (`recent` or `mentions`); `GET /api/entities/{id}` lists mentions |
+| GET | `/api/entities/lookup?q=` | Open Library's top works, for the "Which book is this?" picker |
+| PATCH | `/api/entities/{id}` | `{book}`: this book is that work (resolves it, or merges it; returns its id now) |
+| PATCH | `/api/items/{id}` | `{hidden}` or `{book}`: hide or show a mention, or move it to another book |
 | GET/POST/DELETE | `/api/session` | GPU session state, budget, backlog estimate; start (Process now); stop |
 | GET | `/api/events` | SSE: task progress, session state, new episodes |
 | GET/PUT | `/api/settings` | |

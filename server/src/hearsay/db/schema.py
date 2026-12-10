@@ -322,6 +322,49 @@ MIGRATIONS: tuple[str, ...] = (
         PRIMARY KEY (transcript_id, kind)
     );
     """,
+    # 9: M4.2 books: the things mentions are of (design.md §6.2, §7.2), rolled up across
+    # episodes. Each normalized name points at an entity; a book looked up on Open Library
+    # becomes its work, and names that turn out to be the same work share one entity. Items
+    # stored before this are linked at start (hearsay.extract.resolve).
+    """
+    -- A book (or, later, a film or a person). `state`: 'pending' until looked up, then
+    -- 'resolved' (an Open Library work: `ref` is its key, "/works/OL123W") or 'unresolved'
+    -- (`candidates`, JSON, are what Open Library offered instead). `image` is the cached cover.
+    CREATE TABLE entities (
+        id INTEGER PRIMARY KEY,
+        kind TEXT NOT NULL,
+        state TEXT NOT NULL DEFAULT 'pending',
+        title TEXT NOT NULL,
+        author TEXT,
+        ref TEXT,
+        year INTEGER,
+        cover INTEGER,
+        image TEXT,
+        candidates TEXT,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        retry_at TEXT,
+        last_error TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    );
+    CREATE UNIQUE INDEX entities_ref ON entities (kind, ref) WHERE ref IS NOT NULL;
+    CREATE INDEX entities_state ON entities (kind, state, retry_at);
+
+    -- What a normalized name (an item's `key`) is a mention of; the lookup is done once per
+    -- name, and a name you linked by hand stays linked.
+    CREATE TABLE entity_names (
+        kind TEXT NOT NULL,
+        key TEXT NOT NULL,
+        entity_id INTEGER NOT NULL REFERENCES entities (id) ON DELETE CASCADE,
+        PRIMARY KEY (kind, key)
+    );
+    CREATE INDEX entity_names_entity ON entity_names (entity_id);
+
+    -- `linked`: you chose this mention's entity, apart from its name's.
+    ALTER TABLE items ADD COLUMN entity_id INTEGER REFERENCES entities (id) ON DELETE SET NULL;
+    ALTER TABLE items ADD COLUMN linked INTEGER NOT NULL DEFAULT 0;
+    CREATE INDEX items_entity ON items (entity_id);
+    """,
 )
 
 SCHEMA_VERSION = len(MIGRATIONS)

@@ -3,11 +3,11 @@ import './player.css'
 import { useQuery } from '@tanstack/react-query'
 import { type ReactNode, useEffect, useMemo, useRef } from 'react'
 
-import type { EpisodeDetail, Mention } from '@/api/client'
+import type { EpisodeDetail } from '@/api/client'
 import { queries } from '@/api/queries'
 import { Artwork } from '@/components/Artwork'
+import { howMentioned } from '@/features/books/mention'
 import { formatWhen } from '@/features/session/model'
-import { speakerName } from '@/features/transcript/model'
 import { Transcript } from '@/features/transcript/Transcript'
 import { formatClock, formatDate, formatDuration, formatRough } from '@/lib/format'
 
@@ -183,13 +183,6 @@ function LaterStageError({ episode }: { episode: EpisodeDetail }) {
   )
 }
 
-/** How a mention's speaker felt about the book, as the line under its title says it. */
-const HOW: Record<Mention['data']['sentiment'], string> = {
-  recommends: 'Recommended',
-  mentions: 'Mentioned',
-  criticizes: 'Criticized',
-}
-
 /** The books mentioned in this episode (docs/ui.md §4.1), collapsed to a count. Each opens
  * its moment, as a chapter does. */
 function Mentions({ episode }: { episode: EpisodeDetail }) {
@@ -199,15 +192,6 @@ function Mentions({ episode }: { episode: EpisodeDetail }) {
   const books = (mentions.data ?? []).filter((m) => m.kind === 'book')
   if (books.length === 0) return null
   const speakers = episode.transcript?.speakers ?? []
-
-  function who(m: Mention): string {
-    if (m.data.speaker !== null) {
-      const { name, guessed } = speakerName(m.data.speaker, speakers)
-      return `${HOW[m.data.sentiment]} by ${name}${guessed ? '?' : ''}`
-    }
-    if (m.data.recommended_by) return `${HOW[m.data.sentiment]} by ${m.data.recommended_by}`
-    return HOW[m.data.sentiment]
-  }
 
   return (
     <details className="mentions">
@@ -228,7 +212,7 @@ function Mentions({ episode }: { episode: EpisodeDetail }) {
               <span className="mention-body">
                 <span className="mention-title">{m.data.title}</span>
                 {m.data.author && <span className="row-note">{m.data.author}</span>}
-                <span className="row-note">{who(m)}</span>
+                <span className="row-note">{howMentioned(m.data, speakers)}</span>
                 <q>{m.quote}</q>
               </span>
             </button>
