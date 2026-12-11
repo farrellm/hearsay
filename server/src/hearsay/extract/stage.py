@@ -128,6 +128,7 @@ async def scan(
     heading = [
         f"Show: {feed['title']}" if feed and feed["title"] else "",
         f"Episode: {episode['title']}" if episode["title"] else "",
+        *kind.context(db, episode),
     ]
     parts = windows(segments, shown, max_chars=provider.max_window_chars)
     items: list[ItemFields] = []

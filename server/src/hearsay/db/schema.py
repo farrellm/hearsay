@@ -365,6 +365,25 @@ MIGRATIONS: tuple[str, ...] = (
     ALTER TABLE items ADD COLUMN linked INTEGER NOT NULL DEFAULT 0;
     CREATE INDEX items_entity ON items (entity_id);
     """,
+    # 10: M5.1 more kinds: films and the like, people, links. They have nothing to be looked up
+    # in, so their entities are 'named' (known by name only) from the start. The people a feed
+    # credits on an episode (`podcast:person`) are rolled up with the people mentions name, by
+    # the same key; they are filled in from `episodes.persons` at start.
+    """
+    -- A film's type ('film', 'show', 'podcast', 'article', 'paper'), as first mentioned.
+    ALTER TABLE entities ADD COLUMN type TEXT;
+
+    -- A person the feed credits on an episode: its role as the feed says it ('host',
+    -- 'guest', ...), and their page.
+    CREATE TABLE credits (
+        episode_id INTEGER NOT NULL REFERENCES episodes (id) ON DELETE CASCADE,
+        entity_id INTEGER NOT NULL REFERENCES entities (id) ON DELETE CASCADE,
+        role TEXT,
+        href TEXT,
+        PRIMARY KEY (episode_id, entity_id)
+    );
+    CREATE INDEX credits_entity ON credits (entity_id);
+    """,
 )
 
 SCHEMA_VERSION = len(MIGRATIONS)

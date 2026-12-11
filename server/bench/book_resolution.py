@@ -23,10 +23,10 @@ from collections import defaultdict
 from pathlib import Path
 
 from hearsay.db import Database, ItemFields, NewTranscript, SegmentFields, now
-from hearsay.extract.kinds.book import title_key
 from hearsay.extract.resolve import Resolver
 from hearsay.feeds.fetch import http_client
 from hearsay.media.images import ImageCache
+from hearsay.names import title_key
 
 # (episode, title, author or "", the work it is of)
 MENTIONS: list[tuple[str, str, str, str | None]] = [

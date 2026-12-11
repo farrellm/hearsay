@@ -65,6 +65,60 @@ describe('Mentions on the episode screen', () => {
     ])
   })
 
+  it('lists films, people and links, each kind collapsed to its own count', async () => {
+    const quote = 'the documentary Contested Streets about traffic'
+    openEpisode(transcribedDetail(3, { state: 'extracted' }), [
+      book(1, 9),
+      {
+        id: 2,
+        kind: 'media',
+        t: 20,
+        quote,
+        data: {
+          title: 'Contested Streets',
+          type: 'film',
+          creator: 'Cosmo Bjorkenheim',
+          speaker: 'S1',
+          mentioned_by: null,
+        },
+      },
+      {
+        id: 3,
+        kind: 'media',
+        t: 50,
+        quote,
+        data: {
+          title: 'Road Congestion',
+          type: 'paper',
+          creator: null,
+          speaker: null,
+          mentioned_by: null,
+        },
+      },
+      { id: 4, kind: 'person', t: 0, quote, data: { name: 'Marcus Lee', role: 'guest' } },
+      {
+        id: 5,
+        kind: 'link',
+        t: 40,
+        quote,
+        data: { url: 'gridlock.fm/notes', name: 'Show notes', code: 'GRID' },
+      },
+    ])
+    expect(await screen.findByText('1 book mentioned')).toBeInTheDocument()
+    // Each kind is its own section, collapsed to its count.
+    expect(screen.getByText('2 films and papers mentioned')).toBeInTheDocument()
+    expect(screen.getByText('1 person named')).toBeInTheDocument()
+    expect(screen.getByText('1 link')).toBeInTheDocument()
+    const rows = screen.getAllByRole('button', { name: /^\d+:\d\d/ })
+    expect(rows.map((b) => b.textContent)).toEqual([
+      '0:09The Power BrokerRobert CaroMentionedyou have to read The Power Broker',
+      `0:20Contested StreetsFilm, Cosmo BjorkenheimMentioned by Marcus?${quote}`,
+      `0:50Road CongestionPaperMentioned${quote}`,
+      `0:00Marcus LeeGuest${quote}`,
+      `0:40gridlock.fm/notesShow notesCode GRID${quote}`,
+    ])
+  })
+
   it('opens a mention at its moment', async () => {
     openEpisode(transcribedDetail(3, { state: 'extracted' }), [book(1, 65)])
     await userEvent.click(await screen.findByText('1 book mentioned'))

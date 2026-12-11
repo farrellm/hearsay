@@ -48,7 +48,15 @@ export interface Health {
 export type Policy = 'auto' | 'manual'
 type TaskStatus = 'pending' | 'running' | 'done' | 'error'
 /** A pipeline stage (design.md §3); `extract:<kind>` scans the transcript for mentions. */
-export type Stage = 'download' | 'prepare' | 'transcribe' | 'index' | 'extract:book'
+export type Stage =
+  | 'download'
+  | 'prepare'
+  | 'transcribe'
+  | 'index'
+  | 'extract:book'
+  | 'extract:media'
+  | 'extract:person'
+  | 'extract:link'
 
 /** A show in the Library list. */
 export interface FeedSummary {
@@ -209,11 +217,55 @@ interface BookMention {
   }
 }
 
-/** Something the LLM found in an episode (design.md §6): books, for now. */
-export type Mention = BookMention
+/** What a film, show or such is (design.md §6.1). */
+export type MediaType = 'film' | 'show' | 'podcast' | 'article' | 'paper'
 
-/** How far a book's lookup on Open Library got: not yet, found, or no good match. */
-export type BookState = 'pending' | 'resolved' | 'unresolved'
+/** A film, show, podcast, article or paper mentioned in an episode. */
+interface MediaMention {
+  id: number
+  kind: 'media'
+  t: number
+  quote: string
+  data: {
+    title: string
+    type: MediaType
+    creator: string | null
+    /** Who brought it up: a speaker, by label, or a name the transcript gave. */
+    speaker: string | null
+    mentioned_by: string | null
+  }
+}
+
+export type PersonRole = 'host' | 'guest' | 'mentioned'
+
+/** A person named in an episode: a host, a guest, or someone talked about. */
+interface PersonMention {
+  id: number
+  kind: 'person'
+  t: number
+  quote: string
+  data: { name: string; role: PersonRole }
+}
+
+/** A web address or product listeners are pointed to ("go to example.com/show"). */
+interface LinkMention {
+  id: number
+  kind: 'link'
+  t: number
+  quote: string
+  /** At least one of `url` and `name`. */
+  data: { url: string | null; name: string | null; code: string | null }
+}
+
+/** Something the LLM found in an episode (design.md §6). */
+export type Mention = BookMention | MediaMention | PersonMention | LinkMention
+export type MentionKind = Mention['kind']
+/** The kinds the Books tab lists, each in its segment; links are on the episode screen only. */
+export type EntityKind = Exclude<MentionKind, 'link'>
+
+/** How far a book's lookup on Open Library got: not yet, found, or no good match. Films and
+ * people have nothing to be looked up in: they're `named`. */
+export type BookState = 'pending' | 'resolved' | 'unresolved' | 'named'
 export type BookSort = 'recent' | 'mentions'
 
 /** A book on Open Library, as a lookup offers it. */
@@ -226,17 +278,24 @@ export interface Work {
   cover: number | null
 }
 
-/** A row of the Books tab. */
+/** A row of the Books tab (or of Media, or People). */
 export interface BookSummary {
   id: number
   state: BookState
+  /** A person's name. */
   title: string
+  /** A film's creator. */
   author: string | null
+  /** A film's type. */
+  type: MediaType | null
   /** The cached cover. */
   image: string | null
-  /** Episodes mentioning it, and how many of those recommend it. */
+  /** Episodes mentioning it (or crediting a person), and of those, how many recommend it (a
+   * book), or have the person as a guest or a host. */
   episodes: number
   recommended: number
+  guest: number
+  host: number
   /** The newest of those episodes' publication. */
   last_at: string | null
 }
@@ -256,8 +315,27 @@ export interface BookMentionRow {
   speaker: Speaker | null
 }
 
+/** A mention, as a film's or a person's page lists it. */
+export type EntityMentionRow = Omit<BookMentionRow, 'data'> & {
+  data: Exclude<Mention, BookMention | LinkMention>['data']
+}
+
+/** An episode a show's feed credits a person on (`podcast:person`). */
+interface CreditRow {
+  episode_id: number
+  episode_title: string | null
+  feed_title: string | null
+  published_at: string | null
+  artwork: string | null
+  /** As the feed says it: "host", "guest", or another. */
+  role: string | null
+  /** Their page, if the feed gives one. */
+  href: string | null
+}
+
 export interface BookDetail {
   id: number
+  kind: 'book'
   state: BookState
   title: string
   author: string | null
@@ -269,6 +347,20 @@ export interface BookDetail {
   url: string | null
   /** Newest episode first. */
   mentions: BookMentionRow[]
+}
+
+/** A film's or a person's page. */
+export interface EntityDetail {
+  id: number
+  kind: Exclude<EntityKind, 'book'>
+  state: BookState
+  title: string
+  author: string | null
+  type: MediaType | null
+  /** Newest episode first. */
+  mentions: EntityMentionRow[]
+  /** A person's episodes from the feeds, newest first. */
+  credits: CreditRow[]
 }
 
 export interface TranscribeProgress {
@@ -500,8 +592,10 @@ export const api = {
   search: (search: SearchRequest, limit: number) =>
     request<SearchResults>('GET', `/search?${searchQuery(search, limit)}`),
   speakers: () => request<string[]>('GET', '/speakers'),
-  books: (sort: BookSort) => request<BookSummary[]>('GET', `/entities?kind=book&sort=${sort}`),
+  entities: (kind: EntityKind, sort: BookSort) =>
+    request<BookSummary[]>('GET', `/entities?kind=${kind}&sort=${sort}`),
   book: (id: number) => request<BookDetail>('GET', `/entities/${id}`),
+  entity: (id: number) => request<EntityDetail>('GET', `/entities/${id}`),
   lookupBooks: (q: string) =>
     request<Work[]>('GET', `/entities/lookup?${new URLSearchParams({ kind: 'book', q })}`),
   /** This book is `work`; answers with the book it is now (another, after a merge). */

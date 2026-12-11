@@ -5,14 +5,14 @@ import { useState } from 'react'
 
 import { api, type BookDetail, type BookMentionRow, type Work } from '@/api/client'
 import { queries } from '@/api/queries'
-import { Artwork } from '@/components/Artwork'
 import { Sheet } from '@/components/Sheet'
 import { useToast } from '@/components/toast'
-import { formatClock, formatDate } from '@/lib/format'
+import { formatClock } from '@/lib/format'
 
 import { BookCover } from './BookCover'
 import { BookPicker, WorkList } from './BookPicker'
 import { howMentioned, shortTitle } from './mention'
+import { MentionRow } from './MentionRow'
 
 /** What the picker is choosing a book for: this book (every mention of it), or one mention. */
 type Picking = { for: 'book' } | { for: 'mention'; mention: BookMentionRow }
@@ -120,7 +120,11 @@ export function BookScreen({
         <ol className="rows book-mentions" aria-label="Mentions">
           {b.mentions.map((m) => (
             <li key={m.id} className="book-mention">
-              <MentionRow mention={m} onOpen={() => onOpenMoment(m.episode_id, m.t)} />
+              <MentionRow
+                mention={m}
+                who={howMentioned(m.data, m.speaker ? [m.speaker] : [])}
+                onOpen={() => onOpenMoment(m.episode_id, m.t)}
+              />
               <button
                 type="button"
                 className="mention-more"
@@ -204,36 +208,5 @@ function Which({
         {book.state === 'pending' ? 'Pick the book yourself' : 'Not the right book?'}
       </button>
     </p>
-  )
-}
-
-/** A mention: its episode, its time, who brought the book up and how, and the quote. */
-function MentionRow({ mention: m, onOpen }: { mention: BookMentionRow; onOpen: () => void }) {
-  const clock = formatClock(m.t)
-  const who = howMentioned(m.data, m.speaker ? [m.speaker] : [])
-  return (
-    <button
-      type="button"
-      className="mention-open"
-      aria-label={`${m.episode_title ?? 'Untitled episode'}, ${clock}: ${who}. ${m.quote}`}
-      onClick={onOpen}
-    >
-      <span className="mention-episode">
-        <Artwork sha={m.artwork} size={48} />
-        <span className="row-text">
-          <span className="row-note">
-            {[m.feed_title, m.published_at && formatDate(m.published_at)]
-              .filter(Boolean)
-              .join(', ')}
-          </span>
-          <span className="episode-title">{m.episode_title ?? 'Untitled episode'}</span>
-        </span>
-      </span>
-      <span className="mention-line">
-        <span className="stamp">{clock}</span>
-        <span className="row-note">{who}</span>
-      </span>
-      <q>{m.quote}</q>
-    </button>
   )
 }

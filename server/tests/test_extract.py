@@ -19,10 +19,10 @@ from hearsay.db import Database, ItemFields, SegmentFields
 from hearsay.extract.guard import place
 from hearsay.extract.hosted import AnthropicProvider
 from hearsay.extract.kinds import KINDS, Kind
-from hearsay.extract.kinds.book import title_key
 from hearsay.extract.provider import ExtractError
 from hearsay.extract.stage import Extracts, extract_stage
 from hearsay.extract.text import clock, parse_clock, speaker_names, windows
+from hearsay.names import title_key
 from hearsay.search.index import Indexes
 from hearsay.services import build_services
 from hearsay.tasks import INDEX, Priority
@@ -517,8 +517,9 @@ def test_a_configured_key_turns_extraction_on(config: Config, tmp_path: Path) ->
         embedder=FakeEmbedder(),
     )
     try:
-        assert [e.stage for e in on.extracts] == [STAGE]
-        assert on.indexes.then == [STAGE]
+        stages = ["extract:book", "extract:media", "extract:person", "extract:link"]
+        assert [e.stage for e in on.extracts] == stages
+        assert on.indexes.then == stages
         assert on.extracts[0].provider.model == "anthropic/claude-haiku-5-5"
     finally:
         on.db.close()

@@ -16,6 +16,7 @@ from hearsay.db.rows import (
     ChunkFields,
     ChunkHit,
     ChunkSegment,
+    CreditRow,
     EntityRow,
     EntitySummary,
     EpisodeDetail,
@@ -33,6 +34,7 @@ from hearsay.db.rows import (
     ItemRow,
     MentionRow,
     NewTranscript,
+    PersonRow,
     PlaybackRow,
     Policy,
     QueueItem,
@@ -48,12 +50,16 @@ from hearsay.db.rows import (
     WorkRow,
 )
 from hearsay.db.schema import migrate, schema_version
+from hearsay.names import person_key
 
 # The priority of an episode in Up Next (hearsay.tasks.Priority.UP_NEXT): its tasks run at
 # least this high while it's there, and drop back when it leaves (design.md §5.3).
 UP_NEXT_PRIORITY = 20
 # Two mentions of the same thing this close together are one mention (design.md §6.2).
 SAME_MENTION_S = 60.0
+# The kinds whose entities are looked up somewhere (books, on Open Library): they start
+# 'pending'. Every other kind's are 'named' from the start.
+LOOKED_UP = frozenset({"book"})
 
 
 def now() -> str:
@@ -164,7 +170,7 @@ class Database:
         """
         values = {**ep, "persons": json.dumps(ep["persons"]) if ep["persons"] else None}
         row = self.conn.execute(
-            "SELECT id, enclosure_url, audio_sha256, chapters_url FROM episodes"
+            "SELECT id, enclosure_url, audio_sha256, chapters_url, persons FROM episodes"
             " WHERE feed_id = ? AND guid = ?",
             [feed_id, ep["guid"]],
         ).fetchone()
@@ -176,8 +182,11 @@ class Database:
                 [feed_id, *values.values(), now()],
             )
             assert cur.lastrowid is not None
+            self.credit(cur.lastrowid, ep["persons"])
             return cur.lastrowid, True, False
         id_: int = row[0]
+        if row["persons"] != values["persons"]:
+            self.credit(id_, ep["persons"])
         moved = row["audio_sha256"] is not None and row["enclosure_url"] != ep["enclosure_url"]
         del values["guid"]
         if row["chapters_url"] != ep["chapters_url"]:
@@ -1057,6 +1066,42 @@ class Database:
             for r in rows
         ]
 
+    # -- people the feed credits (`podcast:person`) -----------------------------------------
+
+    def credit(self, episode_id: int, persons: Iterable[PersonRow]) -> None:
+        """Make `persons` the people credited on the episode, each linked to the person their
+        name is of, so they roll up with the people mentions name."""
+        self.conn.execute("DELETE FROM credits WHERE episode_id = ?", [episode_id])
+        for p in persons:
+            key = person_key(p["name"])
+            if not key:
+                continue
+            entity = self._name_entity("person", key, {"name": " ".join(p["name"].split())})
+            self.conn.execute(
+                "INSERT INTO credits (episode_id, entity_id, role, href) VALUES (?, ?, ?, ?)"
+                " ON CONFLICT DO NOTHING",
+                [episode_id, entity, p["role"], p["href"]],
+            )
+
+    def credit_all(self) -> int:
+        """Credit the people of every episode whose feed names any but that has no credits
+        yet: the episodes stored before credits were kept. Returns how many were credited."""
+        with self.transaction():
+            rows = self.conn.execute(
+                "SELECT id, persons FROM episodes e WHERE persons IS NOT NULL"
+                " AND NOT EXISTS (SELECT 1 FROM credits c WHERE c.episode_id = e.id)"
+            ).fetchall()
+            for r in rows:
+                self.credit(r["id"], json.loads(r["persons"]))
+        return len(rows)
+
+    def episode_persons(self, episode_id: int) -> list[PersonRow]:
+        """The people the feed credits on the episode, as it lists them."""
+        row = self.conn.execute(
+            "SELECT persons FROM episodes WHERE id = ?", [episode_id]
+        ).fetchone()
+        return json.loads(row[0]) if row and row[0] else []
+
     # -- books (design.md §6.2, §7.2 `entities`) ---------------------------------------------
 
     def _name_entity(self, kind: str, key: str, data: Mapping[str, Any]) -> int:
@@ -1067,11 +1112,18 @@ class Database:
         if row is not None:
             return int(row[0])
         ts = now()
-        author = data.get("author")
         cur = self.conn.execute(
-            "INSERT INTO entities (kind, title, author, created_at, updated_at)"
-            " VALUES (?, ?, ?, ?, ?)",
-            [kind, str(data.get("title") or data.get("name") or key), author or None, ts, ts],
+            "INSERT INTO entities (kind, state, title, author, type, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            [
+                kind,
+                "pending" if kind in LOOKED_UP else "named",
+                str(data.get("title") or data.get("name") or data.get("url") or key),
+                data.get("author") or data.get("creator") or None,
+                data.get("type") or None,
+                ts,
+                ts,
+            ],
         )
         assert cur.lastrowid is not None
         self.conn.execute(
@@ -1094,8 +1146,8 @@ class Database:
 
     def entity(self, entity_id: int) -> EntityRow | None:
         row = self.conn.execute(
-            "SELECT id, kind, state, title, author, ref, year, cover, image, candidates, attempts"
-            " FROM entities WHERE id = ?",
+            "SELECT id, kind, state, title, author, type, ref, year, cover, image, candidates,"
+            " attempts FROM entities WHERE id = ?",
             [entity_id],
         ).fetchone()
         if row is None:
@@ -1222,23 +1274,53 @@ class Database:
     )
 
     def entities(self, kind: str, sort: Sort = "recent") -> list[EntitySummary]:
-        """The books mentioned anywhere in the library, newest mention first, or the most
-        mentioned (in the most episodes) first."""
+        """The books (or films, or people) mentioned anywhere in the library, newest mention
+        first, or the most mentioned (in the most episodes) first. A person counts the
+        episodes their feed credits them on too."""
         order = (
             "last_at DESC, n.id DESC"
             if sort == "recent"
             else "episodes DESC, count(*) DESC, last_at DESC, n.id DESC"
         )
         rows = self.conn.execute(
-            "SELECT n.id, n.state, n.title, n.author, n.image,"  # noqa: S608 - fixed SQL
-            " count(DISTINCT i.episode_id) AS episodes,"
-            " count(DISTINCT CASE WHEN json_extract(i.data, '$.sentiment') = 'recommends'"
-            " THEN i.episode_id END) AS recommended,"
-            " max(coalesce(e.published_at, e.created_at)) AS last_at"
-            f" FROM entities n{self._SHOWN} WHERE n.kind = ? GROUP BY n.id ORDER BY {order}",
-            [kind],
+            """
+            WITH m AS (
+                SELECT i.entity_id, i.episode_id,
+                    json_extract(i.data, '$.sentiment') = 'recommends' AS recommends,
+                    json_extract(i.data, '$.role') AS role
+                FROM items i JOIN transcripts r ON r.id = i.transcript_id AND r.is_current
+                WHERE i.kind = ? AND NOT i.hidden
+                UNION ALL
+                SELECT c.entity_id, c.episode_id, 0, c.role FROM credits c
+                WHERE ? = 'person'
+            )
+            SELECT n.id, n.state, n.title, n.author, n.type, n.image,
+                count(DISTINCT m.episode_id) AS episodes,
+                count(DISTINCT CASE WHEN m.recommends THEN m.episode_id END) AS recommended,
+                count(DISTINCT CASE WHEN m.role = 'guest' THEN m.episode_id END) AS guest,
+                count(DISTINCT CASE WHEN m.role = 'host' THEN m.episode_id END) AS host,
+                max(coalesce(e.published_at, e.created_at)) AS last_at
+            FROM entities n JOIN m ON m.entity_id = n.id JOIN episodes e ON e.id = m.episode_id
+            WHERE n.kind = ? GROUP BY n.id ORDER BY """  # noqa: S608 - fixed SQL
+            + order,
+            [kind, kind, kind],
         )
         return [cast("EntitySummary", dict(r)) for r in rows]
+
+    def entity_credits(self, entity_id: int) -> list[CreditRow]:
+        """The episodes the person's feeds credit them on, newest first."""
+        rows = self.conn.execute(
+            "SELECT c.episode_id, e.title AS episode_title, f.title AS feed_title,"
+            " e.published_at, coalesce(ei.sha256, fi.sha256) AS artwork, c.role, c.href"
+            " FROM credits c JOIN episodes e ON e.id = c.episode_id"
+            " JOIN feeds f ON f.id = e.feed_id"
+            " LEFT JOIN images ei ON ei.url = e.image"
+            " LEFT JOIN images fi ON fi.url = f.image"
+            " WHERE c.entity_id = ?"
+            " ORDER BY coalesce(e.published_at, e.created_at) DESC, e.id DESC",
+            [entity_id],
+        )
+        return [cast("CreditRow", dict(r)) for r in rows]
 
     def entity_mentions(self, entity_id: int) -> list[MentionRow]:
         """The book's shown mentions, newest episode first, in the order they come in each."""

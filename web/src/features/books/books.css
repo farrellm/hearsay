@@ -1,6 +1,12 @@
-/* The Books tab and a book's page (docs/ui.md §4.4). */
+/* The Books tab (with Media and People) and a book's page (docs/ui.md §4.4). */
 
+/* The segments (Books, Media, People) at the left, the sort at the right; they wrap on a
+   narrow screen. */
 .books-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: space-between;
   padding: 4px 0 8px;
 }
 
@@ -168,4 +174,14 @@
 .picker-field {
   width: 100%;
   margin-bottom: 8px;
+}
+
+/* ── A film or a person ─────────────────────────────────────────────────────── */
+
+.credits h3 {
+  padding-top: 24px;
+  font-family: var(--serif);
+  font-size: var(--t-lg);
+  line-height: var(--t-lg-lh);
+  font-weight: 600;
 }

@@ -383,7 +383,10 @@ class ItemRow(TypedDict):
     data: dict[str, Any]
 
 
-EntityState = Literal["pending", "resolved", "unresolved"]
+# A book is 'pending' until looked up on Open Library, then 'resolved' or 'unresolved'.
+# Every other kind has nothing to look up in, so it's 'named' (known by its name) from the
+# start.
+EntityState = Literal["pending", "resolved", "unresolved", "named"]
 Sort = Literal["recent", "mentions"]
 
 
@@ -398,13 +401,14 @@ class Work(TypedDict):
 
 
 class EntityRow(TypedDict):
-    """A book (design.md §7.2 `entities`), as looked up so far."""
+    """A book, film or person (design.md §7.2 `entities`), as looked up so far."""
 
     id: int
     kind: str
     state: EntityState
-    title: str
-    author: str | None
+    title: str  # a person's name
+    author: str | None  # a film's creator
+    type: str | None  # a film's type ("film", "show", ...)
     ref: str | None
     year: int | None
     cover: int | None
@@ -414,15 +418,18 @@ class EntityRow(TypedDict):
 
 
 class EntitySummary(TypedDict):
-    """A row of the Books tab: a book and how often it comes up."""
+    """A row of the Books tab (or Media, or People): a book and how often it comes up."""
 
     id: int
     state: EntityState
     title: str
     author: str | None
+    type: str | None
     image: str | None
-    episodes: int  # episodes mentioning it
-    recommended: int  # of those, the ones where someone recommends it
+    episodes: int  # episodes mentioning it (or, for a person, crediting them)
+    recommended: int  # of those, the ones where someone recommends it (books)
+    guest: int  # of those, the ones they're a guest on (people)
+    host: int  # of those, the ones they host (people)
     last_at: str | None  # the newest of those episodes' publication
 
 
@@ -439,3 +446,15 @@ class MentionRow(TypedDict):
     quote: str
     data: dict[str, Any]
     speaker: SpeakerRow | None  # the transcript's speaker it's by, named as the episode names it
+
+
+class CreditRow(TypedDict):
+    """An episode a feed credits a person on (`podcast:person`), as their page lists it."""
+
+    episode_id: int
+    episode_title: str | None
+    feed_title: str | None
+    published_at: str | None
+    artwork: str | None
+    role: str | None
+    href: str | None

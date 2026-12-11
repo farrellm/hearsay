@@ -1,13 +1,12 @@
 """Books (design.md §6.1): the headline kind. Each mention says who brought the book up and
 how they felt about it."""
 
-import re
-import unicodedata
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from hearsay.extract.kinds.base import Found, Kind
+from hearsay.extract.kinds.base import Found, Kind, speaker_of
+from hearsay.names import title_key
 
 VERSION = 1
 
@@ -87,19 +86,6 @@ class _Answer(BaseModel):
     books: list[_Book]
 
 
-_ARTICLE = re.compile(r"^(the|a|an)\s+")
-_NOT_WORD = re.compile(r"[^\w]+")
-
-
-def title_key(title: str) -> str:
-    """A title reduced to what tells books apart: no case, accents, punctuation, leading
-    article or subtitle ("The Power Broker: Robert Moses…" is "power broker")."""
-    t = unicodedata.normalize("NFKD", title.split(":", maxsplit=1)[0])
-    t = "".join(c for c in t if not unicodedata.combining(c)).casefold()
-    t = _NOT_WORD.sub(" ", t).strip()
-    return _ARTICLE.sub("", t) or t
-
-
 def normalize(answer: Any, speakers: dict[str, str]) -> list[Found]:
     """The model's answer as mentions. `speakers` maps how the transcript shows each speaker
     (casefolded: "speaker 2", "dana") to their label ("S1"), so the mention follows a later
@@ -111,8 +97,7 @@ def normalize(answer: Any, speakers: dict[str, str]) -> list[Found]:
         key = title_key(title)
         if not key:
             continue
-        who = " ".join(b.recommended_by.split())
-        label = speakers.get(who.casefold())
+        label, who = speaker_of(b.recommended_by, speakers)
         out.append(
             Found(
                 key=key,
@@ -121,7 +106,7 @@ def normalize(answer: Any, speakers: dict[str, str]) -> list[Found]:
                     "author": " ".join(b.author.split()) or None,
                     # A speaker of the transcript, by label; else the name the text gave.
                     "speaker": label,
-                    "recommended_by": None if label or not who else who,
+                    "recommended_by": who,
                     "sentiment": b.sentiment,
                 },
                 at=b.at,

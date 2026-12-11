@@ -13,9 +13,9 @@ from fastapi.testclient import TestClient
 
 from hearsay.db import Database, ItemFields, Work
 from hearsay.extract import openlibrary, resolve
-from hearsay.extract.kinds.book import title_key
 from hearsay.extract.resolve import Resolver
 from hearsay.media.images import ImageCache
+from hearsay.names import title_key
 
 from .conftest import FakeWeb, svc
 from .test_search import add_episode, transcribe

@@ -330,6 +330,14 @@ A segmented control at the top switches Books, Media and People.
   up to 5 Open Library candidates. Picking one merges the mention into that book.
 - **Wrong mentions.** Each mention's `⋯` menu has "Not a book mention", which hides it. The
   toast says "Hidden", with Undo.
+- **Media** rows show the title, its type and creator ("Film, Ken Burns"), and how often it
+  comes up. **People** rows show the name and how they come up ("Guest in 1 episode,
+  mentioned in 3", "Host in 40 episodes"). Neither has a cover or a "?": there is nothing to
+  look them up in. Their pages list the mentions as a book's does, and "Not a mention of …"
+  hides one. A person's page also lists the episodes their shows' feeds credit them on
+  ("Credited by the show"), each opening the episode.
+- **Links** aren't a segment: they're listed on the episode screen, with the other mentions
+  ("3 links"), each opening its moment.
 
 ### 4.5 Up Next
 

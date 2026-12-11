@@ -1,11 +1,13 @@
 import { useQuery } from '@tanstack/react-query'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-import type { BookSort } from '@/api/client'
+import type { BookSort, EntityKind } from '@/api/client'
 import { queries } from '@/api/queries'
 import { ToastProvider } from '@/components/Toast'
 import { BookScreen } from '@/features/books/BookScreen'
 import { BooksScreen } from '@/features/books/BooksScreen'
+import { EntityScreen } from '@/features/books/EntityScreen'
+import { SEGMENTS } from '@/features/books/mention'
 import { LibraryScreen } from '@/features/library/LibraryScreen'
 import { SettingsScreen } from '@/features/library/SettingsScreen'
 import { ShowScreen } from '@/features/library/ShowScreen'
@@ -27,8 +29,8 @@ import { useServerEvents } from './useServerEvents'
 /** Where the Library tab is: the list of shows, one show, or settings. */
 type LibraryView = { kind: 'shows' } | { kind: 'show'; id: number } | { kind: 'settings' }
 
-/** Where the Books tab is: the list of books, or one book. */
-type BooksView = { kind: 'list' } | { kind: 'book'; id: number }
+/** Where the Books tab is: the list (of books, films or people), or one of them. */
+type BooksView = { kind: 'list' } | { kind: 'book'; id: number } | { kind: 'entity'; id: number }
 
 /** The app shell (docs/ui.md §3): header, the current tab's screen, the player and the tab
  * bar. */
@@ -47,6 +49,7 @@ function Shell() {
   const [library, setLibrary] = useState<LibraryView>({ kind: 'shows' })
   const [books, setBooks] = useState<BooksView>({ kind: 'list' })
   const [bookSort, setBookSort] = useState<BookSort>('recent')
+  const [segment, setSegment] = useState<EntityKind>('book')
   // Kept here, not in the Search tab, so a search is still there when you come back to it.
   const [query, setQuery] = useState('')
   const [searchOptions, setSearchOptions] = useState<SearchOptions>(DEFAULT_OPTIONS)
@@ -56,7 +59,7 @@ function Shell() {
   useServerEvents()
   const toShows = () => setLibrary({ kind: 'shows' })
   const toBooks = () => setBooks({ kind: 'list' })
-  const nestedBook = tab === 'Books' && books.kind === 'book'
+  const nestedBook = tab === 'Books' && books.kind !== 'list'
   const nested = (tab === 'Library' && library.kind !== 'shows') || nestedBook
   const playerOpen = episode !== null && player.episode?.id === episode.id
   const headerRef = useRef<HTMLElement>(null)
@@ -73,7 +76,7 @@ function Shell() {
           </button>
         ) : nested ? (
           <button type="button" className="back" onClick={nestedBook ? toBooks : toShows}>
-            ‹ {nestedBook ? 'Books' : 'Library'}
+            ‹ {nestedBook ? SEGMENTS[segment].label : 'Library'}
           </button>
         ) : (
           <h1>{tab}</h1>
@@ -119,11 +122,15 @@ function Shell() {
               onOpenBook={(id) => setBooks({ kind: 'book', id })}
               onOpenMoment={openEpisode}
             />
+          ) : books.kind === 'entity' ? (
+            <EntityScreen key={books.id} id={books.id} onOpenMoment={openEpisode} />
           ) : (
             <BooksScreen
+              kind={segment}
+              onKind={setSegment}
               sort={bookSort}
               onSort={setBookSort}
-              onOpenBook={(id) => setBooks({ kind: 'book', id })}
+              onOpen={(id) => setBooks({ kind: segment === 'book' ? 'book' : 'entity', id })}
             />
           )
         ) : (

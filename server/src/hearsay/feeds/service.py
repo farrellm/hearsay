@@ -158,6 +158,8 @@ class Feeds:
 
     async def run(self) -> None:
         """Poll every feed that is due, forever."""
+        if n := self.db.credit_all():
+            log.info("credited the people the feed names on %d episodes", n)
         while True:
             due = self.db.feeds_due(now())
             if due:

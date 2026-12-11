@@ -1,6 +1,6 @@
 # Hearsay — Design Document
 
-Status: draft, 2026-11-28. Phase 0 (spikes) is done; see [spikes.md](spikes.md). M1.1
+Status: draft, 2026-12-11. Phase 0 (spikes) is done; see [spikes.md](spikes.md). M1.1
 (skeleton), M1.2 (feeds) and M1.3 (downloads) are deployed as `hearsay.service`, and their
 checks passed (a month of polling with no unexplained errors; resume after `kill -9` with the
 same sha256). M1.4 (player) is built and deployed; its check (a week of use as your podcast
@@ -78,7 +78,18 @@ podcast's own name. The reading also found 2 books that neither provider did, so
 42 books. Haiku: precision 1.00 (38 of 38), recall 0.90 (38 of 42). Its misses were *Abundance*,
 *The Federalist Papers*, and *Last Branch Standing* twice, both times named in passing. Qwen:
 precision 0.84 (21 of 25), recall 0.50 (21 of 42). All 4 non-books came from Qwen. It missed
-most where an episode names many books (4 of the 5 in one).
+most where an episode names many books (4 of the 5 in one). M5.1 (more kinds) is done: `media`
+(films, shows, podcasts, articles, papers), `person` (hosts, guests, the people talked about,
+merged by name with the people a feed credits in `podcast:person`) and `link` (addresses and
+products, with promo codes), each its own `extract:<kind>` stage; the Media and People segments
+of the Books tab, with a page for each film or person; and every kind on the episode screen,
+collapsed to its count. On a copy of the real library (31 transcripts, 39 h), each new kind was
+backfilled on its own by its stage with Haiku, with every transcript scanned, none failed, and
+the book scans left alone. That gave 165 film-and-such mentions (160 works), 765 people (565
+people; the shows' hosts roll up across episodes, as in 10 of Jonah Goldberg's 11) and 100
+links (21 addresses, mostly sponsor reads). Each kind read about 1.2M tokens in, so about $0.15
+a kind for the 39 h, about $0.004 per audio hour per kind, as for books. None of these feeds
+uses `podcast:person`, so credits are tested in CI only.
 
 ## 1. Overview
 
@@ -414,15 +425,23 @@ of evidence, so it links back to the audio. v1 kinds:
 | Kind | Fields | Notes |
 | --- | --- | --- |
 | `book` | title, author?, recommended_by (speaker or name), sentiment (`recommends` / `mentions` / `criticizes`), quote, t | The headline feature |
-| `media` | title, type (film, show, podcast, article, paper), creator?, quote, t | |
-| `person` | name, role (guest, host, mentioned), quote, t | Guests are also read from `podcast:person` |
-| `link` | url or product name, quote, t | Things like "go to example.com/show" |
+| `media` | title, type (film, show, podcast, article, paper), creator?, mentioned_by, quote, t | |
+| `person` | name, role (guest, host, mentioned), quote, t | Guests are also read from `podcast:person` (below) |
+| `link` | url and/or product name, promo code?, quote, t | Things like "go to example.com/show"; on the episode screen only |
 | `ad_segment` | start, end, sponsor | Shown as skippable bands in the player (with a skip button, never an automatic skip) |
 | `summary` | 3–5 sentences, plus chapter titles with start times when the feed has no chapters | Shown on the episode page |
 
 Kinds are entries in a registry (`extract/kinds/<kind>.py`: a schema, a prompt, and a
 normalizer). Adding one later means adding a module and running a backfill for that kind
-alone.
+alone. A kind may also put lines about the episode above its transcript: `person` lists the
+people the feed credits (`podcast:person`), so the model spells them as the feed does.
+
+Books, films and people roll up into `entities` by their normalized name (`hearsay/names.py`:
+no case, accents or punctuation; a title also without a leading article or subtitle; a link by
+its address without scheme or `www.`). Only books are looked up anywhere (§6.2); every other
+kind's entities are `named`, known by their name alone. The people a feed credits on an
+episode are rolled up into the same people as the mentions (`credits`), so a guest listed in
+the feed counts on their page even in an episode not yet transcribed.
 
 ### 6.2 How it runs
 
@@ -548,11 +567,16 @@ data/
   version or the model changing leaves rows that don't match, so the stage scans those
   transcripts again in the background. A transcript scanned with the current pair isn't sent
   again when the index stage queues it a second time.
-- **`entities`**: id, kind (`book`, …), state (`pending`, `resolved`, `unresolved`), title,
-  author, ref (the Open Library work, unique per kind), year, cover (Open Library's id), image
-  (the cached cover), candidates (JSON, for unresolved ones), attempts, retry_at, last_error.
-  Mention and episode counts are computed by the Books queries, over shown mentions of current
-  transcripts. **`entity_names`**: kind, key → entity_id: the lookup is made once per name.
+- **`entities`**: id, kind (`book`, `media`, `person`, `link`), state (`pending`, `resolved`,
+  `unresolved` for books; `named` for the kinds with nothing to look up), title (a person's
+  name), author (a film's creator), type (a film's), ref (the Open Library work, unique per
+  kind), year, cover (Open Library's id), image (the cached cover), candidates (JSON, for
+  unresolved ones), attempts, retry_at, last_error. Mention and episode counts are computed by
+  the Books queries, over shown mentions of current transcripts (and, for people, credits).
+  **`entity_names`**: kind, key → entity_id: the lookup is made once per name.
+- **`credits`**: episode_id, entity_id, role, href: the people a feed credits on an episode
+  (`podcast:person`), linked to people by name. Kept in step with `episodes.persons` as feeds
+  are polled; episodes stored before there were credits are credited at start.
 - **`playback`**: episode_id, position_s, speed, finished, updated_at. **`queue`** (Up Next):
   position, episode_id.
 - **`sessions`**: id, gpu, started_at, ready_at, ended_at, end_reason, unit_rate,
@@ -694,10 +718,10 @@ GPU's measured unit rate).
 | GET/PUT | `/api/queue` | Up Next |
 | GET | `/api/search?q=&mode=&feed=&from=&to=&speaker=` | Grouped results (§8); `mode` is `both` (default), `exact` or `meaning` |
 | GET | `/api/speakers` | The names given to speakers, for the speaker filter |
-| GET | `/api/entities?kind=book&sort=` | Books and similar lists (`recent` or `mentions`); `GET /api/entities/{id}` lists mentions |
+| GET | `/api/entities?kind=&sort=` | Books (`kind=book`), films and such (`media`) and people (`person`), by `recent` or `mentions`; `GET /api/entities/{id}` lists mentions, and a person's credits |
 | GET | `/api/entities/lookup?q=` | Open Library's top works, for the "Which book is this?" picker |
-| PATCH | `/api/entities/{id}` | `{book}`: this book is that work (resolves it, or merges it; returns its id now) |
-| PATCH | `/api/items/{id}` | `{hidden}` or `{book}`: hide or show a mention, or move it to another book |
+| PATCH | `/api/entities/{id}` | `{book}`: this book is that work (resolves it, or merges it; returns its id now). Books only |
+| PATCH | `/api/items/{id}` | `{hidden}` or `{book}`: hide or show a mention (any kind), or move a book mention to another book |
 | GET/POST/DELETE | `/api/session` | GPU session state, budget, backlog estimate; start (Process now); stop |
 | GET | `/api/events` | SSE: task progress, session state, new episodes |
 | GET/PUT | `/api/settings` | |

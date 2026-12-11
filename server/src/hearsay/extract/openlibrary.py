@@ -18,7 +18,7 @@ import httpx2
 
 from hearsay.db import Work
 from hearsay.errors import HearsayError
-from hearsay.extract.kinds.book import title_key
+from hearsay.names import title_key
 
 log = logging.getLogger(__name__)
 

@@ -30,8 +30,11 @@ function summary(id: number, changes: Partial<BookSummary> = {}): BookSummary {
     title: 'The Power Broker',
     author: 'Robert A. Caro',
     image: 'c'.repeat(64),
+    type: null,
     episodes: 4,
     recommended: 4,
+    guest: 0,
+    host: 0,
     last_at: '2026-10-28T14:00:00+00:00',
     ...changes,
   }
@@ -62,6 +65,7 @@ function mention(id: number, t: number, changes: Partial<BookMentionRow> = {}): 
 function detail(id: number, changes: Partial<BookDetail> = {}): BookDetail {
   return {
     id,
+    kind: 'book',
     state: 'resolved',
     title: 'The Power Broker',
     author: 'Robert A. Caro',

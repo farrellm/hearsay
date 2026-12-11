@@ -48,11 +48,11 @@ from hearsay.config import Config, load_config
 from hearsay.db import Database
 from hearsay.extract.hosted import AnthropicProvider
 from hearsay.extract.kinds import KINDS
-from hearsay.extract.kinds.book import title_key
 from hearsay.extract.local import DEFAULT_CONTEXT, DEFAULT_MODEL, LocalProvider
 from hearsay.extract.provider import ExtractError, Provider
 from hearsay.extract.stage import scan
 from hearsay.extract.text import clock
+from hearsay.names import title_key
 
 BOOK = KINDS["book"]
 SAME_TITLE = 0.85  # title keys this alike name the same book ("power broker", "powerbroker")

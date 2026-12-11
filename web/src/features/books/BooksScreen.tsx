@@ -2,49 +2,47 @@ import './books.css'
 
 import { useQuery } from '@tanstack/react-query'
 
-import type { BookSort } from '@/api/client'
+import type { BookSort, BookSummary, EntityKind } from '@/api/client'
 import { queries } from '@/api/queries'
 
 import { BookCover } from './BookCover'
-import { howOften } from './mention'
+import { ENTITY_KINDS, howOften, howOftenNamed, mediaNote, SEGMENTS } from './mention'
 
 const SORTS: { sort: BookSort; label: string }[] = [
   { sort: 'recent', label: 'Recent' },
   { sort: 'mentions', label: 'Most mentioned' },
 ]
 
-/** The Books tab (docs/ui.md §4.4): every book mentioned across the library, by its newest
- * mention or by how many episodes mention it. The sort lives with the shell, so it's still
- * there when you come back from a book. */
+/** The Books tab (docs/ui.md §4.4): every book mentioned across the library, or with the
+ * segments, every film and the like, or every person, by their newest mention or by how many
+ * episodes mention them. The segment and the sort live with the shell, so they're still there
+ * when you come back from a book. */
 export function BooksScreen({
+  kind,
+  onKind,
   sort,
   onSort,
-  onOpenBook,
+  onOpen,
 }: {
+  kind: EntityKind
+  onKind: (kind: EntityKind) => void
   sort: BookSort
   onSort: (sort: BookSort) => void
-  onOpenBook: (id: number) => void
+  onOpen: (id: number) => void
 }) {
-  const books = useQuery(queries.books(sort))
-
-  if (books.isPending) return <p className="loading">Loading</p>
-  if (books.isError)
-    return (
-      <p className="hint alert" role="alert">
-        Couldn't load the books: {books.error.message}
-      </p>
-    )
-  if (books.data.length === 0)
-    return (
-      <section className="empty">
-        <h2>No books yet</h2>
-        <p>Books mentioned in episodes will be listed here.</p>
-      </section>
-    )
+  const list = useQuery(queries.entities(kind, sort))
+  const segment = SEGMENTS[kind]
 
   return (
     <section className="books">
       <div className="books-tools">
+        <div className="segmented" role="group" aria-label="Show">
+          {ENTITY_KINDS.map((k) => (
+            <button key={k} type="button" aria-pressed={kind === k} onClick={() => onKind(k)}>
+              {SEGMENTS[k].label}
+            </button>
+          ))}
+        </div>
         <div className="segmented" role="group" aria-label="Sort">
           {SORTS.map((s) => (
             <button
@@ -58,20 +56,40 @@ export function BooksScreen({
           ))}
         </div>
       </div>
-      <ol className="rows">
-        {books.data.map((b) => (
-          <li key={b.id}>
-            <button type="button" className="row book-row" onClick={() => onOpenBook(b.id)}>
-              <BookCover image={b.image} state={b.state} size="small" />
-              <span className="row-text">
-                <span className="book-title">{b.title}</span>
-                {b.author && <span className="row-note">{b.author}</span>}
-                <span className="row-note">{howOften(b)}</span>
-              </span>
-            </button>
-          </li>
-        ))}
-      </ol>
+      {list.isPending ? (
+        <p className="loading">Loading</p>
+      ) : list.isError ? (
+        <p className="hint alert" role="alert">
+          Couldn't load the {segment.label.toLowerCase()}: {list.error.message}
+        </p>
+      ) : list.data.length === 0 ? (
+        <section className="empty">
+          <h2>{segment.empty[0]}</h2>
+          <p>{segment.empty[1]}</p>
+        </section>
+      ) : (
+        <ol className="rows">
+          {list.data.map((e) => (
+            <li key={e.id}>
+              <button type="button" className="row book-row" onClick={() => onOpen(e.id)}>
+                {kind === 'book' && <BookCover image={e.image} state={e.state} size="small" />}
+                <EntityText entity={e} kind={kind} />
+              </button>
+            </li>
+          ))}
+        </ol>
+      )}
     </section>
+  )
+}
+
+function EntityText({ entity: e, kind }: { entity: BookSummary; kind: EntityKind }) {
+  const note = kind === 'media' ? mediaNote(e.type, e.author) : e.author
+  return (
+    <span className="row-text">
+      <span className="book-title">{e.title}</span>
+      {note && <span className="row-note">{note}</span>}
+      <span className="row-note">{kind === 'book' ? howOften(e) : howOftenNamed(e, kind)}</span>
+    </span>
   )
 }

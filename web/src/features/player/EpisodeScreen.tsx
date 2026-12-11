@@ -3,10 +3,10 @@ import './player.css'
 import { useQuery } from '@tanstack/react-query'
 import { type ReactNode, useEffect, useMemo, useRef } from 'react'
 
-import type { EpisodeDetail } from '@/api/client'
+import type { EpisodeDetail, MentionKind } from '@/api/client'
 import { queries } from '@/api/queries'
 import { Artwork } from '@/components/Artwork'
-import { howMentioned } from '@/features/books/mention'
+import { mentionCount, mentionText } from '@/features/books/mention'
 import { formatWhen } from '@/features/session/model'
 import { Transcript } from '@/features/transcript/Transcript'
 import { formatClock, formatDate, formatDuration, formatRough } from '@/lib/format'
@@ -161,6 +161,9 @@ const FAILED: Record<NonNullable<EpisodeDetail['stage']>, string> = {
   transcribe: 'Transcription failed',
   index: "Couldn't make it searchable",
   'extract:book': "Couldn't scan for mentions",
+  'extract:media': "Couldn't scan for mentions",
+  'extract:person': "Couldn't scan for mentions",
+  'extract:link': "Couldn't scan for mentions",
 }
 
 /** A stage after transcription that failed for good (indexing, scanning), with Try again:
@@ -183,44 +186,54 @@ function LaterStageError({ episode }: { episode: EpisodeDetail }) {
   )
 }
 
-/** The books mentioned in this episode (docs/ui.md §4.1), collapsed to a count. Each opens
- * its moment, as a chapter does. */
+/** The kinds of mention, in the order the episode screen lists them. */
+const KINDS: MentionKind[] = ['book', 'media', 'person', 'link']
+
+/** What was found in this episode (docs/ui.md §4.1): books, films and such, people and links,
+ * each collapsed to a count. Each mention opens its moment, as a chapter does. */
 function Mentions({ episode }: { episode: EpisodeDetail }) {
   const mentions = useQuery(queries.mentions(episode.id))
   const player = usePlayer()
   const current = player.episode?.id === episode.id
-  const books = (mentions.data ?? []).filter((m) => m.kind === 'book')
-  if (books.length === 0) return null
   const speakers = episode.transcript?.speakers ?? []
+  const all = mentions.data ?? []
 
-  return (
-    <details className="mentions">
-      <summary>
-        {books.length === 1 ? '1 book mentioned' : `${books.length} books mentioned`}
-      </summary>
-      <ol>
-        {books.map((m) => (
-          <li key={m.id}>
-            <button
-              type="button"
-              className="mention"
-              onClick={() =>
-                current ? player.seek(m.t) : player.load(episode, { at: m.t, play: true })
-              }
-            >
-              <span className="stamp">{formatClock(m.t)}</span>
-              <span className="mention-body">
-                <span className="mention-title">{m.data.title}</span>
-                {m.data.author && <span className="row-note">{m.data.author}</span>}
-                <span className="row-note">{howMentioned(m.data, speakers)}</span>
-                <q>{m.quote}</q>
-              </span>
-            </button>
-          </li>
-        ))}
-      </ol>
-    </details>
-  )
+  return KINDS.map((kind) => {
+    const found = all.filter((m) => m.kind === kind)
+    if (found.length === 0) return null
+    return (
+      <details key={kind} className="mentions">
+        <summary>{mentionCount(kind, found)}</summary>
+        <ol>
+          {found.map((m) => {
+            const { title, notes } = mentionText(m, speakers)
+            return (
+              <li key={m.id}>
+                <button
+                  type="button"
+                  className="mention"
+                  onClick={() =>
+                    current ? player.seek(m.t) : player.load(episode, { at: m.t, play: true })
+                  }
+                >
+                  <span className="stamp">{formatClock(m.t)}</span>
+                  <span className="mention-body">
+                    <span className="mention-title">{title}</span>
+                    {notes.map((n) => (
+                      <span key={n} className="row-note">
+                        {n}
+                      </span>
+                    ))}
+                    <q>{m.quote}</q>
+                  </span>
+                </button>
+              </li>
+            )
+          })}
+        </ol>
+      </details>
+    )
+  })
 }
 
 /** Where an episode without a transcript is (docs/ui.md §4.1, "Episode not yet

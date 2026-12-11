@@ -157,6 +157,9 @@ const WORKING: Record<Stage, string> = {
   transcribe: 'Transcribing',
   index: 'Indexing',
   'extract:book': 'Scanning',
+  'extract:media': 'Scanning',
+  'extract:person': 'Scanning',
+  'extract:link': 'Scanning',
 }
 
 /** One mark for where an episode is (docs/ui.md §4.2): nothing, hollow (downloaded), filled

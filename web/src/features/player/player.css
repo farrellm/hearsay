@@ -133,8 +133,9 @@
   list-style: none;
 }
 
-/* A book mention: its time in the gutter, then title, author, who brought it up, and the
-   words where it came up (docs/ui.md §4.4). */
+/* A mention: its time in the gutter, then what it's of (a book's title, a person's name, a
+   link), the notes on it (author, who brought it up), and the words where it came up
+   (docs/ui.md §4.4). */
 .mention {
   display: flex;
   align-items: baseline;
