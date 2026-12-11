@@ -2,8 +2,11 @@
 
 The feed may credit people too (`podcast:person`). Those are put above the transcript, so the
 model spells them as the feed does and knows who is a guest, and they are rolled up into the
-same people as the mentions, by name (`Database.credit`)."""
+same people as the mentions, by name (`Database.credit`). So are the episode's show notes:
+speech recognition misspells names ("Sarah Isger") that the notes, written by the show, get
+right ("Sarah Isgur")."""
 
+from html.parser import HTMLParser
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -12,7 +15,7 @@ from hearsay.db import Database, EpisodeRow
 from hearsay.extract.kinds.base import Found, Kind, clean
 from hearsay.names import person_key
 
-VERSION = 1
+VERSION = 2
 
 INSTRUCTIONS = """\
 You read podcast transcripts and list the people in them: who is on the episode, and who is \
@@ -21,7 +24,9 @@ talked about.
 Each line of a transcript is `[time] Speaker: text` (or `[time] text` when speakers aren't \
 told apart). Transcripts come from speech recognition, so names may be misspelled; give a \
 name as it is really written when you can tell who was meant. When the feed credits people, \
-they are listed above the transcript: use those spellings.
+they are listed above the transcript: use those spellings. The episode's show notes may be \
+above it too: when a name in the transcript is a misspelling of one in the notes, give the \
+name as the notes spell it (the quote still copies the transcript).
 
 List a person when they are named:
 - "host": someone who hosts this podcast, where they introduce themselves or are introduced;
@@ -102,13 +107,44 @@ def normalize(answer: Any, _speakers: dict[str, str]) -> list[Found]:
     return out
 
 
+NOTES_CHARS = 1500  # the guests are named near the top; the rest is mostly links and ads
+
+
+class _Text(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.parts: list[str] = []
+
+    def handle_data(self, data: str) -> None:
+        self.parts.append(data)
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self.parts.append(" ")  # so "</p><p>" doesn't join two words
+
+
+def plain(html: str, limit: int = NOTES_CHARS) -> str:
+    """Show notes (the feed's sanitized HTML) as one line of text, cut at a word to `limit`."""
+    parser = _Text()
+    parser.feed(html)
+    parser.close()
+    text = clean("".join(parser.parts))
+    if len(text) <= limit:
+        return text
+    return text[:limit].rsplit(" ", 1)[0] + " …"
+
+
 def context(db: Database, episode: EpisodeRow) -> list[str]:
-    """The people the feed credits on the episode, for the model to spell as it does."""
+    """The people the feed credits on the episode, and its show notes, for the model to spell
+    names as they do."""
     credited = [
         f"{p['name']} ({p['role']})" if p["role"] else p["name"]
         for p in db.episode_persons(episode["id"])
     ]
-    return [f"Credited in the feed: {'; '.join(credited)}"] if credited else []
+    notes = plain(db.episode_description(episode["id"]) or "")
+    return [
+        *([f"Credited in the feed: {'; '.join(credited)}"] if credited else []),
+        *([f"Show notes: {notes}"] if notes else []),
+    ]
 
 
 KIND = Kind(

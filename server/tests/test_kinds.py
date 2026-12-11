@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from hearsay.db import Database, EpisodeFields, ItemFields
 from hearsay.db.rows import PersonRow
 from hearsay.extract.kinds import KINDS, Kind
+from hearsay.extract.kinds.person import plain
 from hearsay.extract.stage import Extracts
 from hearsay.names import person_key, title_key, url_key
 from hearsay.tasks import Priority
@@ -65,11 +66,13 @@ async def scan(db: Database, kind: Kind, answer: Any, *episodes: int) -> FakePro
     return provider
 
 
-def fields(persons: list[PersonRow], guid: str = "ep-1") -> EpisodeFields:
+def fields(
+    persons: list[PersonRow], guid: str = "ep-1", description: str | None = None
+) -> EpisodeFields:
     return EpisodeFields(
         guid=guid,
         title=guid,
-        description=None,
+        description=description,
         link=None,
         published_at="2026-11-01T00:00:00+00:00",
         enclosure_url=f"https://cdn.example/{guid}.mp3",
@@ -239,6 +242,29 @@ async def test_the_people_the_feed_credits_are_put_above_the_transcript(db: Data
     [prompt] = provider.prompts
     assert "Credited in the feed: Dana Reyes (host); Marcus Lee\n" in prompt
     assert [(i["data"]["name"], i["t"]) for i in db.items(ep)] == [("Janette Sadik-Khan", 30)]
+
+
+async def test_the_show_notes_are_put_above_the_transcript_as_text(db: Database) -> None:
+    # Speech recognition misspells names that the show's own notes get right.
+    feed = db.insert_feed("https://pods.example/gridlock", "Gridlock")
+    notes = "<p>Dana Reyes talks with <em>Marcus&nbsp;Lee</em>.</p><p>Sponsors:</p>"
+    ep, _, _ = db.upsert_episode(feed, fields([], description=notes))
+    transcribe(db, ep, *LINES)
+    answer = {
+        "people": [
+            {"name": "Janette Sadik-Khan", "role": "mentioned", "quote": "Janette", "at": "0:30"}
+        ]
+    }
+    provider = await scan(db, PERSON, answer, ep)
+
+    [prompt] = provider.prompts
+    assert "Show notes: Dana Reyes talks with Marcus Lee. Sponsors:\n" in prompt
+    assert "Credited in the feed" not in prompt
+
+
+def test_long_show_notes_are_cut_at_a_word() -> None:
+    assert plain("<p>one two</p><p>three</p>") == "one two three"
+    assert plain("<p>alpha beta gamma</p>", limit=12) == "alpha beta …"
 
 
 # -- the people the feed credits ----------------------------------------------------------

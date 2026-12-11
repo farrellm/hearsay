@@ -1102,6 +1102,13 @@ class Database:
         ).fetchone()
         return json.loads(row[0]) if row and row[0] else []
 
+    def episode_description(self, episode_id: int) -> str | None:
+        """The episode's show notes, as the feed gives them (sanitized HTML)."""
+        row = self.conn.execute(
+            "SELECT description FROM episodes WHERE id = ?", [episode_id]
+        ).fetchone()
+        return row[0] if row else None
+
     # -- books (design.md §6.2, §7.2 `entities`) ---------------------------------------------
 
     def _name_entity(self, kind: str, key: str, data: Mapping[str, Any]) -> int:

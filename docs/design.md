@@ -89,7 +89,10 @@ the book scans left alone. That gave 165 film-and-such mentions (160 works), 765
 people; the shows' hosts roll up across episodes, as in 10 of Jonah Goldberg's 11) and 100
 links (21 addresses, mostly sponsor reads). Each kind read about 1.2M tokens in, so about $0.15
 a kind for the 39 h, about $0.004 per audio hour per kind, as for books. None of these feeds
-uses `podcast:person`, so credits are tested in CI only.
+uses `podcast:person`, so credits are tested in CI only. Speech recognition misspelled a host
+("Sarah Isger"), which split her into three people; the person prompt (v2) now also reads the
+episode's show notes, which spell her right, and the rescan made her one person on 10 episodes.
+The two misspellings left are on another show whose notes don't name her.
 
 ## 1. Overview
 
@@ -434,7 +437,8 @@ of evidence, so it links back to the audio. v1 kinds:
 Kinds are entries in a registry (`extract/kinds/<kind>.py`: a schema, a prompt, and a
 normalizer). Adding one later means adding a module and running a backfill for that kind
 alone. A kind may also put lines about the episode above its transcript: `person` lists the
-people the feed credits (`podcast:person`), so the model spells them as the feed does.
+people the feed credits (`podcast:person`) and the episode's show notes as text (cut to 1,500
+characters), so the model spells names as the feed does, not as speech recognition heard them.
 
 Books, films and people roll up into `entities` by their normalized name (`hearsay/names.py`:
 no case, accents or punctuation; a title also without a leading article or subtitle; a link by
