@@ -19,7 +19,7 @@ import {
   useState,
 } from 'react'
 
-import type { EpisodeDetail, Speaker, Transcript as TranscriptData } from '@/api/client'
+import type { Ad, EpisodeDetail, Speaker, Transcript as TranscriptData } from '@/api/client'
 import { queries } from '@/api/queries'
 import { type Player, usePlayer } from '@/features/player/context'
 import { useAutoDismiss } from '@/hooks/useAutoDismiss'
@@ -97,6 +97,7 @@ function TranscriptView({
   const player = usePlayer()
   const current = player.episode?.id === episode.id
   const rows = useMemo(() => buildRows(transcript), [transcript])
+  const ads = useMemo(() => adsByRow(rows, episode.ads), [rows, episode.ads])
   const now = useNow(rows, current, player)
   const listRef = useRef<HTMLDivElement>(null)
   const margin = useOffsetTop(listRef)
@@ -164,6 +165,8 @@ function TranscriptView({
     },
     [player, episode],
   )
+  const skipAd = (ad: Ad) =>
+    current ? player.seek(ad.end) : player.load(episode, { at: ad.end, play: true })
   const gestures = useGestures(rows, {
     tap: (row) => playFrom(rows[row]?.start ?? 0),
     holdWord: (row, word) => {
@@ -222,6 +225,7 @@ function TranscriptView({
           if (!row) return null
           const speaker = row.speaker === null ? undefined : names.get(row.speaker)
           const isNow = current && item.index === now.row
+          const ad = ads.get(item.index)
           return (
             <div
               key={item.key}
@@ -232,9 +236,11 @@ function TranscriptView({
                 transform: `translateY(${item.start - virtualizer.options.scrollMargin}px)`,
               }}
             >
+              {ad?.first && <AdBand ad={ad.ad} onSkip={() => skipAd(ad.ad)} />}
               <SegmentRow
                 index={item.index}
                 row={row}
+                inAd={ad !== undefined}
                 speaker={speaker}
                 isNow={isNow}
                 word={isNow ? now.word : -1}
@@ -272,6 +278,36 @@ function TranscriptView({
   )
 }
 
+/** For each row inside an ad, the ad, and whether the row is its first (where its band is). */
+function adsByRow(rows: Row[], ads: Ad[]): Map<number, { ad: Ad; first: boolean }> {
+  const out = new Map<number, { ad: Ad; first: boolean }>()
+  for (const ad of ads) {
+    let first = true
+    rows.forEach((r, k) => {
+      if (r.start < ad.start || r.start >= ad.end || out.has(k)) return
+      out.set(k, { ad, first })
+      first = false
+    })
+  }
+  return out
+}
+
+/** Where an ad starts (docs/ui.md §4.1): a hatched band naming it, with Skip ad. It is never
+ * skipped by itself. */
+function AdBand({ ad, onSkip }: { ad: Ad; onSkip: () => void }) {
+  return (
+    <div className="ad-band">
+      <span className="stamp">{formatClock(ad.start)}</span>
+      <span className="ad-band-body">
+        <span className="ad-band-name">{ad.sponsor ? `Ad: ${ad.sponsor}` : 'Ad'}</span>
+        <button type="button" className="btn small" onClick={onSkip}>
+          Skip ad
+        </button>
+      </span>
+    </div>
+  )
+}
+
 type Marks = Map<number, { from: number; to: number; current: boolean }[]>
 
 function marksByRow(matches: Match[], at: number): Marks {
@@ -289,6 +325,7 @@ const NO_MARKS: { from: number; to: number; current: boolean }[] = []
 const SegmentRow = memo(function SegmentRow({
   index,
   row,
+  inAd,
   speaker,
   isNow,
   word,
@@ -298,6 +335,7 @@ const SegmentRow = memo(function SegmentRow({
 }: {
   index: number
   row: Row
+  inAd: boolean
   speaker: { name: string; guessed: boolean } | undefined
   isNow: boolean
   word: number
@@ -307,7 +345,7 @@ const SegmentRow = memo(function SegmentRow({
 }) {
   const clock = formatClock(row.start)
   const label = `${speaker ? `${speaker.name}, ` : ''}${clock}: ${row.text}`
-  const className = ['seg', isNow && 'now', linked && 'linked', row.turn && 'turn']
+  const className = ['seg', isNow && 'now', linked && 'linked', row.turn && 'turn', inAd && 'ad']
     .filter(Boolean)
     .join(' ')
 

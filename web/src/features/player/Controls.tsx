@@ -1,7 +1,7 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 
-import { api, type Chapter } from '@/api/client'
+import { type Ad, api, type Chapter } from '@/api/client'
 import { queries } from '@/api/queries'
 import { Sheet } from '@/components/Sheet'
 import { useToast } from '@/components/toast'
@@ -22,7 +22,11 @@ export function Controls() {
   const player = usePlayer()
   const [sheet, setSheet] = useState<'speed' | 'sleep' | null>(null)
   const { episode, time, duration, playing, speed, sleep } = player
+  // The episode as it is now: a scan may have found its ads and chapters since it was loaded.
+  const fresh = useQuery({ ...queries.episode(episode?.id ?? 0), enabled: !!episode }).data
   if (!episode) return null
+  const { chapters, ads } = fresh?.id === episode.id ? fresh : episode
+  const ad = adAt(ads, time)
 
   return (
     <div className="controls">
@@ -31,7 +35,18 @@ export function Controls() {
           {player.error}
         </p>
       )}
-      <Scrubber time={time} duration={duration} chapters={episode.chapters} onSeek={player.seek} />
+      {ad && (
+        <button type="button" className="btn small skip-ad" onClick={() => player.seek(ad.end)}>
+          Skip ad
+        </button>
+      )}
+      <Scrubber
+        time={time}
+        duration={duration}
+        chapters={chapters}
+        ads={ads}
+        onSeek={player.seek}
+      />
       <div className="controls-row">
         <button
           type="button"
@@ -82,16 +97,24 @@ export function Controls() {
   )
 }
 
-/** Where playback is: drag to move it. Chapter starts are ticks (docs/ui.md §4.1). */
+/** The ad playing at `t`, if one is. Never skipped by itself (design.md §6.1). */
+function adAt(ads: Ad[], t: number): Ad | undefined {
+  return ads.find((a) => a.start <= t && t < a.end)
+}
+
+/** Where playback is: drag to move it. Chapter starts are ticks, ads are hatched (docs/ui.md
+ * §4.1). */
 function Scrubber({
   time,
   duration,
   chapters,
+  ads,
   onSeek,
 }: {
   time: number
   duration: number
   chapters: Chapter[]
+  ads: Ad[]
   onSeek: (t: number) => void
 }) {
   // While dragging, the bubble and times follow the finger; playback moves on release.
@@ -108,6 +131,18 @@ function Scrubber({
   return (
     <div className="scrubber">
       <div className="scrubber-track" style={{ '--at': fraction } as React.CSSProperties}>
+        {ads
+          .filter((a) => a.start < max)
+          .map((a) => (
+            <span
+              key={a.id}
+              className="scrubber-ad"
+              style={{
+                left: `${(a.start / max) * 100}%`,
+                width: `${((Math.min(a.end, max) - a.start) / max) * 100}%`,
+              }}
+            />
+          ))}
         {chapters
           .filter((c) => c.start > 0 && c.start < max)
           .map((c) => (

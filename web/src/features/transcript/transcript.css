@@ -239,3 +239,33 @@
     animation: none;
   }
 }
+
+/* Ads (docs/ui.md §4.1): a hatched band where one starts, with Skip ad, and the gutter hatched
+   beside its lines. Hatching, not a color, so it never looks like the marker. */
+.ad-band {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 34em);
+  align-items: center;
+  padding: 14px var(--gutter) 2px;
+}
+
+.ad-band-body {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 4px 4px 8px;
+  border-radius: 4px;
+  background: var(--ad-hatch);
+}
+
+.ad-band-name {
+  color: var(--graphite);
+  font-size: var(--t-sm);
+  line-height: var(--t-sm-lh);
+  font-weight: 700;
+}
+
+.seg.ad .seg-gutter {
+  background: var(--ad-hatch) right / 6px 100% no-repeat;
+}

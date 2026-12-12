@@ -57,6 +57,8 @@ export type Stage =
   | 'extract:media'
   | 'extract:person'
   | 'extract:link'
+  | 'extract:ad_segment'
+  | 'extract:summary'
 
 /** A show in the Library list. */
 export interface FeedSummary {
@@ -114,6 +116,14 @@ export interface Chapter {
   title: string
 }
 
+/** An ad or sponsor read (design.md §6.1): a band on the scrubber and in the transcript. */
+export interface Ad {
+  id: number
+  start: number
+  end: number
+  sponsor: string | null
+}
+
 interface Playback {
   position_s: number
   /** null: the show's default speed. */
@@ -148,7 +158,14 @@ export interface EpisodeDetail {
   retry_at: string | null
   /** Stored on the server; otherwise it streams from the show's host. */
   downloaded: boolean
+  /** The feed's chapters; else, when it gives none, those found in the transcript. */
   chapters: Chapter[]
+  /** The chapters were found in the transcript, not given by the feed. */
+  chapters_generated: boolean
+  /** A few sentences on the episode, from its transcript. */
+  summary: string | null
+  /** Its ads, in order. */
+  ads: Ad[]
   default_speed: number | null
   playback: Playback | null
   in_queue: boolean

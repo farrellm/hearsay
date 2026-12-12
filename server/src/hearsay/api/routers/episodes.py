@@ -31,9 +31,26 @@ async def get_episode(episode_id: int, svc: Svc) -> dict[str, Any]:
             svc.db.set_chapters(episode_id, chapters)
     transcript = svc.db.current_transcript(episode_id)
     progress = svc.transcriber.progress.get(episode_id)
+    about = svc.db.items(episode_id, about_episode=True)
+    summary = next((i["data"] for i in about if i["kind"] == "summary"), None)
+    # The feed's chapters; else, when it gives none, the ones the summary found.
+    generated = not chapters and summary is not None and bool(summary["chapters"])
     return {
         **detail,
-        "chapters": chapters or [],
+        "chapters": summary["chapters"] if generated and summary else chapters or [],
+        "chapters_generated": generated,
+        "summary": summary["text"] if summary else None,
+        # Ads and sponsor reads, in order: bands on the scrubber and in the transcript.
+        "ads": [
+            {
+                "id": i["id"],
+                "start": i["t"],
+                "end": i["data"]["end"],
+                "sponsor": i["data"]["sponsor"],
+            }
+            for i in about
+            if i["kind"] == "ad_segment"
+        ],
         "transcript": None
         if transcript is None
         else {

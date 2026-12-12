@@ -60,6 +60,9 @@ SAME_MENTION_S = 60.0
 # The kinds whose entities are looked up somewhere (books, on Open Library): they start
 # 'pending'. Every other kind's are 'named' from the start.
 LOOKED_UP = frozenset({"book"})
+# Kinds that describe the episode itself rather than name something in it (design.md §6.1):
+# not mentions, so never rolled up into entities or listed with the mentions.
+ABOUT_EPISODE = frozenset({"ad_segment", "summary"})
 
 
 def now() -> str:
@@ -981,11 +984,11 @@ class Database:
         ts = now()
         rows = []
         for i in items:
-            entity = self._name_entity(kind, i["key"], i["data"])
+            entity = None if kind in ABOUT_EPISODE else self._name_entity(kind, i["key"], i["data"])
             same = [
                 k
                 for k in kept
-                if (k["key"] == i["key"] or k["entity_id"] == entity)
+                if (k["key"] == i["key"] or (entity is not None and k["entity_id"] == entity))
                 and abs(k["t"] - i["t"]) <= SAME_MENTION_S
             ]
             linked = next((k["entity_id"] for k in same if k["linked"] and k["entity_id"]), None)
@@ -1047,17 +1050,20 @@ class Database:
         ).fetchone()
         return row is not None
 
-    def items(self, episode_id: int) -> list[ItemRow]:
+    def items(self, episode_id: int, *, about_episode: bool = False) -> list[ItemRow]:
         """The mentions found in the episode's current transcript, but the hidden ones, in
-        the order they come."""
+        the order they come. `about_episode`: instead, what was found about the episode
+        itself (its ads and summary)."""
+        kinds = sorted(ABOUT_EPISODE)
         rows = self.conn.execute(
-            """
+            f"""
             SELECT i.id, i.kind, i.t, i.quote, i.data FROM items i
             JOIN transcripts r ON r.id = i.transcript_id AND r.is_current
             WHERE i.episode_id = ? AND NOT i.hidden
+                AND i.kind {"IN" if about_episode else "NOT IN"} ({", ".join("?" * len(kinds))})
             ORDER BY i.t, i.id
-            """,
-            [episode_id],
+            """,  # noqa: S608 - only placeholders are formatted in
+            [episode_id, *kinds],
         )
         return [
             ItemRow(
@@ -1144,7 +1150,12 @@ class Database:
         Returns how many were linked."""
         with self.transaction():
             rows = self.conn.execute(
-                "SELECT id, kind, key, data FROM items WHERE entity_id IS NULL ORDER BY id"
+                f"""
+                SELECT id, kind, key, data FROM items
+                WHERE entity_id IS NULL AND kind NOT IN ({", ".join("?" * len(ABOUT_EPISODE))})
+                ORDER BY id
+                """,  # noqa: S608 - only placeholders are formatted in
+                sorted(ABOUT_EPISODE),
             ).fetchall()
             for r in rows:
                 entity = self._name_entity(r["kind"], r["key"], json.loads(r["data"]))

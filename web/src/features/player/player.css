@@ -37,6 +37,7 @@
 }
 
 .chapters h3,
+.episode-summary summary,
 .show-notes summary {
   padding: 16px 0 8px;
   font-family: var(--serif);
@@ -113,6 +114,7 @@
   }
 }
 
+.episode-summary,
 .show-notes,
 .mentions {
   border-top: 1px solid var(--rule);
@@ -182,10 +184,12 @@
   padding-bottom: 16px;
 }
 
+.episode-summary summary,
 .show-notes summary {
   cursor: pointer;
 }
 
+.episode-summary p,
 .show-notes p {
   padding-bottom: 24px;
   font-family: var(--serif);
@@ -193,6 +197,12 @@
   line-height: var(--t-body-lh);
   white-space: pre-line;
   overflow-wrap: anywhere;
+}
+
+/* Chapters made from the transcript say so (principle 5). */
+.chapters > .row-note {
+  margin-top: -4px;
+  padding-bottom: 8px;
 }
 
 /* ── Controls ───────────────────────────────────────────────────────────────── */
@@ -294,6 +304,15 @@
   margin-left: -1px;
   background: var(--paper);
   box-shadow: 0 0 0 1px var(--rule);
+}
+
+/* An ad: hatched, not colored, so it doesn't compete with the marker (docs/ui.md §2.1). */
+.scrubber-ad {
+  position: absolute;
+  top: -3px;
+  height: 10px;
+  min-width: 2px;
+  background: var(--ad-hatch);
 }
 
 /* The playhead: the one marker-colored dot (docs/ui.md principle 2). */
@@ -481,4 +500,10 @@
   .queue.moving > li {
     transition: none;
   }
+}
+
+/* Inside an ad: Skip ad, above the scrubber. A choice, never automatic (design.md §6.1). */
+.skip-ad {
+  display: block;
+  margin: 0 0 4px auto;
 }

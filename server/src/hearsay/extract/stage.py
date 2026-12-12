@@ -11,12 +11,10 @@ import json
 import logging
 from collections.abc import Callable
 
-from hearsay.db import Database, EpisodeRow, ItemFields, SegmentFields, TaskRow, TranscriptRow
-from hearsay.db.database import SAME_MENTION_S
-from hearsay.extract.guard import place
+from hearsay.db import Database, EpisodeRow, ItemFields, TaskRow, TranscriptRow
 from hearsay.extract.kinds import Found, Kind
 from hearsay.extract.provider import ExtractError, Provider
-from hearsay.extract.text import Window, parse_clock, speaker_names, windows
+from hearsay.extract.text import Window, speaker_names, windows
 from hearsay.tasks import Priority, StageRunner
 
 log = logging.getLogger(__name__)
@@ -137,16 +135,12 @@ async def scan(
         prompt = _prompt([h for h in heading if h], window, n, len(parts))
         speakers = {v.casefold(): k for k, v in shown.items()}
         for found in await _ask(kind, provider, prompt, speakers):
-            item = _checked(found, segments, duration)
+            item = kind.check(found, segments, duration)
             if item is None:
                 dropped += 1
-            elif not any(
-                i["key"] == item["key"] and abs(i["t"] - item["t"]) <= SAME_MENTION_S
-                for i in items  # the same mention, found again where windows overlap
-            ):
+            else:
                 items.append(item)
-    items.sort(key=lambda i: i["t"])
-    return items, dropped
+    return kind.combine(items), dropped
 
 
 async def _ask(
@@ -173,15 +167,3 @@ def _prompt(heading: list[str], window: Window, n: int, of: int) -> str:
         else ""
     )
     return "\n".join([*heading, part + "Transcript:", "", window.text])
-
-
-def _checked(found: Found, segments: list[SegmentFields], duration: float) -> ItemFields | None:
-    """The mention, with its moment, if its time is in the episode and its quote is in the
-    transcript near that time; None if either fails (design.md §6.2)."""
-    at = parse_clock(found.at)
-    if at is None or not 0 <= at <= duration + 1:
-        return None
-    t = place(found.quote, at, segments)
-    if t is None:
-        return None
-    return ItemFields(key=found.key, data=found.data, t=t, quote=found.quote)

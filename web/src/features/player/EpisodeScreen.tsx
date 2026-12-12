@@ -84,9 +84,19 @@ function Episode({ episode, at }: { episode: EpisodeDetail; at: number | undefin
         <PlayedButton episode={episode} />
       </div>
 
+      {episode.summary && (
+        <details className="episode-summary">
+          <summary>Summary</summary>
+          <p>{episode.summary}</p>
+        </details>
+      )}
+
       {episode.chapters.length > 0 && (
         <section className="chapters" aria-label="Chapters">
           <h3>Chapters</h3>
+          {episode.chapters_generated && (
+            <p className="row-note">Found in the transcript; the show gives none.</p>
+          )}
           <ol>
             {episode.chapters.map((c, i) => {
               const next = episode.chapters[i + 1]
@@ -164,6 +174,8 @@ const FAILED: Record<NonNullable<EpisodeDetail['stage']>, string> = {
   'extract:media': "Couldn't scan for mentions",
   'extract:person': "Couldn't scan for mentions",
   'extract:link': "Couldn't scan for mentions",
+  'extract:ad_segment': "Couldn't scan for ads",
+  'extract:summary': "Couldn't summarize it",
 }
 
 /** A stage after transcription that failed for good (indexing, scanning), with Try again:

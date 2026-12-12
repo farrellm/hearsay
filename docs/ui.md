@@ -206,7 +206,9 @@ mentions, each collapsed to one line with a count ("4 books mentioned").
 Speed is a button showing the current value; tapping it opens a sheet with a slider
 (0.8×–3×, in steps of 0.1) and "Use for all episodes of Gridlock". The scrubber shows chapter
 boundaries as ticks, ad segments as hatching, and the playhead as a marker-colored dot. Dragging
-the scrubber shows a time bubble with the chapter title.
+the scrubber shows a time bubble with the chapter title. While an ad plays, **Skip ad** sits
+above the scrubber; nothing is skipped without it. Chapters found in the transcript (when the
+feed gives none) say "Found in the transcript; the show gives none." under the heading.
 
 **Episode not yet transcribed.** The transcript area shows where the episode is in the
 pipeline and offers the next step:

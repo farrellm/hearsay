@@ -92,7 +92,18 @@ a kind for the 39 h, about $0.004 per audio hour per kind, as for books. None of
 uses `podcast:person`, so credits are tested in CI only. Speech recognition misspelled a host
 ("Sarah Isger"), which split her into three people; the person prompt (v2) now also reads the
 episode's show notes, which spell her right, and the rescan made her one person on 10 episodes.
-The two misspellings left are on another show whose notes don't name her.
+The two misspellings left are on another show whose notes don't name her. M5.2 (ads and
+summaries) is done, and with it Phase 5: `ad_segment` (sponsor, start and end; hatched on the
+scrubber and in the transcript, with Skip ad, never skipped by itself) and `summary` (a few
+sentences, with chapters used when the feed has none), each its own stage. Neither is a
+mention: no entities, and they come with the episode, not `/items`. On a copy of the real
+library (32 transcripts, 41 h), each was backfilled on its own with Haiku, every transcript
+scanned, none failed, the other kinds left alone. Ads: 108 in the 21 episodes of the two shows
+with ads (none on the private, ad-free feed), 4 to 65 s each; of the 103 link mentions, 92 fall
+inside an ad, and 10 of the other 11 are the shows plugging themselves, which aren't ads. The
+one sponsor read missed (a host-read ad) was found on a second scan, so recall varies a little
+from run to run. Summaries: 32, with 3 to 20 chapters each, none of these feeds giving its
+own. Each kind read about 1.26M tokens in, about $0.15 for the 41 h.
 
 ## 1. Overview
 
@@ -432,10 +443,18 @@ of evidence, so it links back to the audio. v1 kinds:
 | `person` | name, role (guest, host, mentioned), quote, t | Guests are also read from `podcast:person` (below) |
 | `link` | url and/or product name, promo code?, quote, t | Things like "go to example.com/show"; on the episode screen only |
 | `ad_segment` | start, end, sponsor | Shown as skippable bands in the player (with a skip button, never an automatic skip) |
-| `summary` | 3–5 sentences, plus chapter titles with start times when the feed has no chapters | Shown on the episode page |
+| `summary` | 3–5 sentences, plus chapter titles with start times | Shown on the episode page; its chapters are the episode's when the feed has none |
 
 Kinds are entries in a registry (`extract/kinds/<kind>.py`: a schema, a prompt, and a
-normalizer). Adding one later means adding a module and running a backfill for that kind
+normalizer, and where a kind needs them its own guard and its own way of joining windows).
+`ad_segment` and `summary` describe the episode rather than name something in it: they are
+items without entities, and the episode carries them (§10). An ad's opening words must be in
+the transcript at its start, and its end is the end of the line the model says it ends on, at
+most 5 min later. A summary is one item at 0 s; each chapter's opening words must be in the
+transcript at its time, or the chapter is dropped. The summary always asks for chapters, since
+a feed's are only fetched when the episode is first opened; they are used only when the feed
+gives none (marked "Found in the transcript"). A long episode read in windows gets each
+window's summary as a paragraph. Adding one later means adding a module and running a backfill for that kind
 alone. A kind may also put lines about the episode above its transcript: `person` lists the
 people the feed credits (`podcast:person`) and the episode's show notes as text (cut to 1,500
 characters), so the model spells names as the feed does, not as speech recognition heard them.
@@ -711,12 +730,12 @@ GPU's measured unit rate).
 | GET/PATCH/DELETE | `/api/feeds/{id}` | Detail and episodes; edit the policy; unsubscribe (keeps or purges data) |
 | POST | `/api/feeds/{id}/refresh` | Poll now |
 | GET | `/api/episodes` | Filtered list: feed, state, unplayed, has-transcript |
-| GET | `/api/episodes/{id}` | Metadata, playback, stage states, speakers |
+| GET | `/api/episodes/{id}` | Metadata, playback, stage states, speakers, summary, ads, chapters (the feed's, else the summary's) |
 | POST | `/api/episodes/{id}/process` | Queue (with `now: true` = Process now) |
 | POST | `/api/episodes/{id}/retranscribe` | New transcript version |
 | GET | `/api/episodes/{id}/transcript` | The current transcript JSON (gzip) |
 | PATCH | `/api/episodes/{id}/speakers` | Rename speakers |
-| GET | `/api/episodes/{id}/items` | Extracted items |
+| GET | `/api/episodes/{id}/items` | Extracted mentions (not ads or the summary) |
 | GET | `/api/audio/{id}` | Audio with Range |
 | PUT | `/api/playback/{id}` | Position, speed, finished |
 | GET/PUT | `/api/queue` | Up Next |

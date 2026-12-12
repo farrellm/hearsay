@@ -4,9 +4,11 @@ here; its `extract:<kind>` stage then scans the whole library for it in the back
 its own.
 """
 
-from hearsay.extract.kinds import book, link, media, person
+from hearsay.extract.kinds import ad, book, link, media, person, summary
 from hearsay.extract.kinds.base import Found, Kind
 
-KINDS: dict[str, Kind] = {k.name: k for k in (book.KIND, media.KIND, person.KIND, link.KIND)}
+KINDS: dict[str, Kind] = {
+    k.name: k for k in (book.KIND, media.KIND, person.KIND, link.KIND, ad.KIND, summary.KIND)
+}
 
 __all__ = ["KINDS", "Found", "Kind"]

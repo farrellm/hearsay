@@ -32,6 +32,12 @@
   --gutter: 16px;
   --float-shadow: 0 -1px 0 var(--rule), 0 -8px 24px rgb(28 34 48 / 0.08);
   --scrim: rgb(28 34 48 / 0.32);
+  /* Ads: a diagonal hatch of graphite at 25%, not a color (docs/ui.md §2.1). */
+  --ad-hatch: repeating-linear-gradient(
+    -45deg,
+    color-mix(in srgb, var(--graphite) 25%, transparent) 0 2px,
+    transparent 2px 6px
+  );
 }
 
 @media (prefers-color-scheme: dark) {

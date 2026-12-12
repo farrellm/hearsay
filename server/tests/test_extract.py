@@ -517,7 +517,9 @@ def test_a_configured_key_turns_extraction_on(config: Config, tmp_path: Path) ->
         embedder=FakeEmbedder(),
     )
     try:
-        stages = ["extract:book", "extract:media", "extract:person", "extract:link"]
+        stages = [
+            *(f"extract:{k}" for k in ("book", "media", "person", "link", "ad_segment", "summary"))
+        ]
         assert [e.stage for e in on.extracts] == stages
         assert on.indexes.then == stages
         assert on.extracts[0].provider.model == "anthropic/claude-haiku-5-5"

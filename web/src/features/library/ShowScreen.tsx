@@ -160,6 +160,8 @@ const WORKING: Record<Stage, string> = {
   'extract:media': 'Scanning',
   'extract:person': 'Scanning',
   'extract:link': 'Scanning',
+  'extract:ad_segment': 'Scanning',
+  'extract:summary': 'Summarizing',
 }
 
 /** One mark for where an episode is (docs/ui.md §4.2): nothing, hollow (downloaded), filled
