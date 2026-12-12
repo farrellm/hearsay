@@ -185,8 +185,11 @@ mentions, each collapsed to one line with a count ("4 books mentioned").
   figures. A timestamp is shown at every speaker turn, and at the first segment after each
   whole minute. Every row can be tapped, whether or not it shows a time.
 - The speaker's name is shown on its own line at the start of each turn, never repeated within
-  a turn. A guessed name ends in "?" and has a dotted underline. Tapping it opens the rename
-  sheet.
+  a turn. A guessed name ends in "?" and has a dotted underline. Tapping a name (guessed or
+  not) opens the rename sheet, as does "Rename Marcus" in the segment actions, for VoiceOver
+  and the keyboard. The sheet has the name field, "Yes, that's Marcus" for a guess, "Remove
+  name", and "Guess this for Speaker 2 in other episodes of Gridlock", which makes it the show's
+  default. Unnamed speakers are "Speaker 1", "Speaker 2", … everywhere, never "S0".
 - **The marker.** The segment being heard gets a 3 px `--marker` bar in the gutter. The word
   being heard gets a `--marker` background with a 2 px horizontal overhang, like a highlighter
   stroke. The marker moves from word to word with a 60 ms background-position transition, so
@@ -197,7 +200,7 @@ mentions, each collapsed to one line with a count ("4 books mentioned").
   appears above the controls. Following also stops while text is selected or a sheet is open.
 - **Gestures.** Tap a segment: play from its start. Long-press a word: play from that word,
   with a light marker flash on the word to confirm. Long-press a segment's timestamp: the
-  segment actions sheet (Copy text, Copy link to this moment, Share).
+  segment actions sheet (Copy text, Copy link to this moment, Rename the speaker, Share).
 - **Find in transcript** is a button above the transcript; its bar stays under the header
   while you step through the matches. Matches get a 2 px `--pen` underline and the
   current match a `--pen` outline, so they never look like the marker.
@@ -396,7 +399,9 @@ Reached from a show's page. One screen, grouped:
 
 - **New episodes:** transcribe automatically or only when I choose.
 - **Speakers:** "Tell speakers apart" (diarization, on or off, with "Turn this off for shows
-  with one voice"). Default names: a list of "S0 is usually …" entries.
+  with one voice"). Default names: "Speaker 1 is usually …" fields, one past the last named and
+  at least three, saved when you leave a field. They're guessed on the show's episodes,
+  transcribed ones too, wherever you haven't named that speaker.
 - **Playback:** default speed.
 - **Storage:** keep audio for 30 days after playing, or forever, with "Keep forever if you want
   timestamps to stay exact."

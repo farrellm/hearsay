@@ -36,6 +36,8 @@ class FeedRow(TypedDict):
     policy: Policy
     backfill_n: int
     diarize: bool
+    # Default names for diarization labels ({"S0": "Dana"}), guessed on its episodes.
+    speaker_map: dict[str, str]
     language_override: str | None
     podcast_guid: str | None
     default_speed: float | None
@@ -59,6 +61,7 @@ class FeedUpdate(TypedDict, total=False):
     first_polled_at: str | None
     policy: Policy
     diarize: bool
+    speaker_map: str  # JSON
     default_speed: float | None
     podcast_guid: str | None
     error: str | None

@@ -1,5 +1,6 @@
 """Shows: subscribe, OPML, the Library list, and a show's episodes (design.md §10)."""
 
+import json
 from collections.abc import Mapping
 from dataclasses import asdict
 from typing import Annotated, Any
@@ -7,6 +8,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 
 from hearsay.api.deps import Svc, feed_or_404
+from hearsay.api.routers.episodes import reindex, renamed
 from hearsay.api.schemas import FeedLink, FeedPatch, Subscribe
 from hearsay.db import FeedSummary, Policy
 
@@ -66,8 +68,18 @@ async def get_feed(feed_id: int, svc: Svc) -> dict[str, Any]:
 
 @router.patch("/{feed_id}")
 async def update_feed(feed_id: int, body: FeedPatch, svc: Svc) -> Mapping[str, Any]:
-    feed_or_404(svc, feed_id)
-    svc.db.update_feed(feed_id, **body.model_dump(exclude_none=True))
+    """Change the show's settings. New default names for its speakers are guessed on the
+    episodes already transcribed too, where nobody has a name of yours there."""
+    feed = feed_or_404(svc, feed_id)
+    changed: list[int] = []
+    with svc.db.transaction():
+        svc.db.update_feed(feed_id, **body.model_dump(exclude_none=True, exclude={"speaker_map"}))
+        if body.speaker_map is not None:
+            svc.db.update_feed(feed_id, speaker_map=json.dumps(body.speaker_map))
+            changed = svc.db.guess_speakers(feed_id, feed["speaker_map"], body.speaker_map)
+            reindex(svc, changed)
+    if changed:
+        renamed(svc, changed)
     return feed_or_404(svc, feed_id)
 
 

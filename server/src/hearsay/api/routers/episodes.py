@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from collections.abc import Iterable
 from dataclasses import asdict
 from typing import Any
 
@@ -10,10 +11,11 @@ from fastapi.responses import FileResponse, RedirectResponse, Response
 
 from hearsay.api.deps import Svc, episode_or_404
 from hearsay.api.routers.session import session_summary
-from hearsay.api.schemas import Playback, Process, Queue
-from hearsay.db import ItemRow, QueueItem
+from hearsay.api.schemas import Playback, Process, Queue, SpeakerNames
+from hearsay.db import ItemRow, QueueItem, SpeakerRow
 from hearsay.feeds.chapters import fetch_chapters
-from hearsay.tasks import Priority
+from hearsay.services import Services
+from hearsay.tasks import INDEX, Priority
 
 router = APIRouter(tags=["episodes"])
 
@@ -85,6 +87,42 @@ async def get_transcript(episode_id: int, svc: Svc) -> Response:
         media_type="application/json",
         headers={"Content-Encoding": "gzip", "Cache-Control": "no-cache"},
     )
+
+
+@router.patch("/episodes/{episode_id}/speakers")
+async def rename_speakers(episode_id: int, body: SpeakerNames, svc: Svc) -> list[SpeakerRow]:
+    """Name the current transcript's speakers (design.md §5.1): a name you give is no longer a
+    guess. Returns the speakers."""
+    episode_or_404(svc, episode_id)
+    transcript = svc.db.current_transcript(episode_id)
+    if transcript is None:
+        raise HTTPException(409, "Not transcribed yet")
+    labels = {s["label"] for s in svc.db.speakers(transcript["id"])}
+    if unknown := sorted(body.names.keys() - labels):
+        raise HTTPException(422, f"No such speaker in this episode: {', '.join(unknown)}")
+    with svc.db.transaction():
+        changed = svc.db.rename_speakers(transcript["id"], body.names)
+        if changed:
+            reindex(svc, [episode_id])
+    if changed:
+        renamed(svc, [episode_id])
+    return svc.db.speakers(transcript["id"])
+
+
+def reindex(svc: Services, episode_ids: Iterable[int]) -> None:
+    """Speakers were named: the episodes' chunks, which carry the names (design.md §5.2), are
+    embedded again. Call inside a transaction, then `renamed` after it."""
+    for episode_id in episode_ids:
+        svc.db.enqueue(episode_id, INDEX, Priority.NEW, again=True)
+
+
+def renamed(svc: Services, episode_ids: Iterable[int]) -> None:
+    """After `reindex`: wake the index stage, and tell the app the episodes changed."""
+    svc.indexes.wake()
+    for episode_id in episode_ids:
+        episode = svc.db.episode(episode_id)
+        if episode is not None:
+            svc.bus.publish({"type": "episode", "id": episode_id, "feed": episode["feed_id"]})
 
 
 @router.get("/episodes/{episode_id}/items")

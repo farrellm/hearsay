@@ -96,7 +96,7 @@ describe('Transcript', () => {
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
     openEpisode()
     await hold(within(await row(/^Marcus, 0:09/)).getByText('0:09'))
-    const sheet = await screen.findByRole('dialog', { name: 'Marcus, 0:09' })
+    const sheet = await screen.findByRole('dialog', { name: 'Marcus?, 0:09' })
     // Holding isn't tapping: nothing started playing.
     expect(audio().getAttribute('src')).toBeNull()
 

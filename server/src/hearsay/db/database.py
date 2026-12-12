@@ -616,11 +616,17 @@ class Database:
         return version
 
     def add_transcript(
-        self, t: NewTranscript, segments: Iterable[SegmentFields], speakers: Iterable[str]
+        self,
+        t: NewTranscript,
+        segments: Iterable[SegmentFields],
+        speakers: Iterable[str],
+        guesses: Mapping[str, str] | None = None,
     ) -> int:
         """Store a new transcript version and make it the current one (design.md §5.1). The
-        keyword index swaps to it with `is_current` (triggers, db/schema.py). Call inside a
+        keyword index swaps to it with `is_current` (triggers, db/schema.py). `guesses` names
+        speakers by label (the show's default names), as guesses. Call inside a
         transaction."""
+        guesses = guesses or {}
         self.conn.execute(
             "UPDATE transcripts SET is_current = 0 WHERE episode_id = ? AND is_current",
             [t["episode_id"]],
@@ -640,8 +646,8 @@ class Database:
             [(id_, s["i"], s["start"], s["end"], s["speaker"], s["text"]) for s in segments],
         )
         self.conn.executemany(
-            "INSERT INTO speakers (transcript_id, label) VALUES (?, ?)",
-            [(id_, label) for label in speakers],
+            "INSERT INTO speakers (transcript_id, label, name, guessed) VALUES (?, ?, ?, ?)",
+            [(id_, label, guesses.get(label), True) for label in speakers],
         )
         return id_
 
@@ -673,6 +679,41 @@ class Database:
         return [
             SpeakerRow(label=r["label"], name=r["name"], guessed=bool(r["guessed"])) for r in rows
         ]
+
+    def rename_speakers(self, transcript_id: int, names: Mapping[str, str | None]) -> bool:
+        """Name the transcript's speakers by label, as you said (not guessed); None takes a
+        name away (a speaker with no name counts as a guess: nothing about them is settled).
+        Returns whether anything changed."""
+        changed = 0
+        for label, name in names.items():
+            guessed = name is None
+            changed += self.conn.execute(
+                "UPDATE speakers SET name = ?, guessed = ? WHERE transcript_id = ? AND label = ?"
+                " AND (name IS NOT ? OR guessed != ?)",
+                [name, guessed, transcript_id, label, name, guessed],
+            ).rowcount
+        return changed > 0
+
+    def guess_speakers(
+        self, feed_id: int, old: Mapping[str, str], new: Mapping[str, str]
+    ) -> list[int]:
+        """The show's default names changed from `old` to `new`: guess them on its current
+        transcripts. A speaker you named is left alone, and so is a guess that didn't come from
+        the old defaults; one with no name, or the old default's guess, takes the new default
+        (or none). Returns the episodes whose speakers changed."""
+        changed: set[int] = set()
+        for label in sorted(old.keys() | new.keys()):
+            name = new.get(label)
+            rows = self.conn.execute(
+                "UPDATE speakers SET name = ?, guessed = 1 WHERE label = ? AND transcript_id IN"
+                " (SELECT r.id FROM transcripts r JOIN episodes e ON e.id = r.episode_id"
+                "  WHERE e.feed_id = ? AND r.is_current)"
+                " AND (name IS NULL OR (guessed AND name = ?)) AND name IS NOT ?"
+                " RETURNING (SELECT episode_id FROM transcripts WHERE id = transcript_id)",
+                [name, label, feed_id, old.get(label), name],
+            )
+            changed.update(r[0] for r in rows)
+        return sorted(changed)
 
     # -- keyword search (design.md §8.1) ----------------------------------------------------
 
@@ -1477,4 +1518,5 @@ def _feed(row: sqlite3.Row | None) -> FeedRow | None:
         return None
     feed = cast("FeedRow", dict(row))
     feed["diarize"] = bool(feed["diarize"])
+    feed["speaker_map"] = json.loads(row["speaker_map"])
     return feed

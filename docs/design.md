@@ -1,6 +1,6 @@
 # Hearsay — Design Document
 
-Status: draft, 2026-12-11. Phase 0 (spikes) is done; see [spikes.md](spikes.md). M1.1
+Status: draft, 2026-12-12. Phase 0 (spikes) is done; see [spikes.md](spikes.md). M1.1
 (skeleton), M1.2 (feeds) and M1.3 (downloads) are deployed as `hearsay.service`, and their
 checks passed (a month of polling with no unexplained errors; resume after `kill -9` with the
 same sha256). M1.4 (player) is built and deployed; its check (a week of use as your podcast
@@ -103,7 +103,15 @@ with ads (none on the private, ad-free feed), 4 to 65 s each; of the 103 link me
 inside an ad, and 10 of the other 11 are the shows plugging themselves, which aren't ads. The
 one sponsor read missed (a host-read ad) was found on a second scan, so recall varies a little
 from run to run. Summaries: 32, with 3 to 20 chapters each, none of these feeds giving its
-own. Each kind read about 1.26M tokens in, about $0.15 for the 41 h.
+own. Each kind read about 1.26M tokens in, about $0.15 for the 41 h. M6.1 (speakers) is
+built: tap a speaker's name (or Rename in a line's actions) to name them for that episode, or
+to confirm a guess; the same sheet can make the name the show's default for that speaker. Show
+settings have "Tell speakers apart" and "Speaker 1 is usually …" defaults, guessed on new
+transcripts and on those already stored, never over a name you gave. A renamed episode's
+chunks are embedded again, so its names are searchable by meaning too; extraction isn't rerun.
+On a copy of the real library (33 transcripts), setting Advisory Opinions' two hosts as the
+defaults named 22 speakers in its 11 transcripts, which were re-embedded in the background, and
+the speaker filter then found only that person's lines (about 100 ms a search).
 
 ## 1. Overview
 
@@ -300,7 +308,11 @@ a job that is still queued, running or uncollected returns that job instead of a
   Re-transcribing relabels everyone, so names carry over by time overlap: each new speaker
   takes the name of the old speaker they share the most speaking time with, if that's over
   half of the new speaker's time. Carried-over names keep their guessed or confirmed state.
-  Speakers with no match fall back to the per-feed map.
+  Speakers with no match fall back to the per-feed map. Changing the map also re-guesses the
+  show's stored transcripts: a speaker with no name, or holding the old default as a guess,
+  takes the new default (or none); a name you gave is never touched. Naming a speaker, either
+  way, embeds that episode's chunks again (they carry the names, §5.2); extraction isn't rerun,
+  since a mention keeps its speaker's label (§6.2).
 - **Rejected: NVIDIA Parakeet TDT 0.6B v3.** It is only slightly faster (66× vs. 52× on a
   T4), and it silently dropped whole minutes of speech near music, and in Spanish.
 - The ASR model, version and settings are stored with every transcript
@@ -727,14 +739,14 @@ GPU's measured unit rate).
 | --- | --- | --- |
 | GET/POST | `/api/feeds` | List; add `{url}` |
 | POST | `/api/feeds/import-opml` | Upload OPML; `GET /api/feeds/export-opml` |
-| GET/PATCH/DELETE | `/api/feeds/{id}` | Detail and episodes; edit the policy; unsubscribe (keeps or purges data) |
+| GET/PATCH/DELETE | `/api/feeds/{id}` | Detail and episodes; edit the policy, diarization and default speaker names (`speaker_map`, the whole map); unsubscribe (keeps or purges data) |
 | POST | `/api/feeds/{id}/refresh` | Poll now |
 | GET | `/api/episodes` | Filtered list: feed, state, unplayed, has-transcript |
 | GET | `/api/episodes/{id}` | Metadata, playback, stage states, speakers, summary, ads, chapters (the feed's, else the summary's) |
 | POST | `/api/episodes/{id}/process` | Queue (with `now: true` = Process now) |
 | POST | `/api/episodes/{id}/retranscribe` | New transcript version |
 | GET | `/api/episodes/{id}/transcript` | The current transcript JSON (gzip) |
-| PATCH | `/api/episodes/{id}/speakers` | Rename speakers |
+| PATCH | `/api/episodes/{id}/speakers` | Rename speakers: `{names: {S1: "Marcus"}}` (`null` or `""` takes a name away); a name given here is never a guess |
 | GET | `/api/episodes/{id}/items` | Extracted mentions (not ads or the summary) |
 | GET | `/api/audio/{id}` | Audio with Range |
 | PUT | `/api/playback/{id}` | Position, speed, finished |

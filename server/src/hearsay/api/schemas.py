@@ -1,9 +1,9 @@
 """Request bodies."""
 
 import datetime as dt
-from typing import Any
+from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 from hearsay.db import Policy, SearchFilters
 from hearsay.search.results import Mode, Search
@@ -27,10 +27,36 @@ MIN_SPEED = 0.8
 MAX_SPEED = 3.0
 
 
+# A diarization label ("S0"), and a name given to a speaker; "" is no name.
+SpeakerLabel = Annotated[str, StringConstraints(pattern=r"^S\d{1,4}$")]
+SpeakerName = Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)]
+MAX_SPEAKERS = 200
+
+
 class FeedPatch(Body):
     policy: Policy | None = None
     diarize: bool | None = None
     default_speed: float | None = Field(default=None, ge=MIN_SPEED, le=MAX_SPEED)
+    # The show's default names ("S0 is usually Dana"), guessed on its episodes; the whole map.
+    speaker_map: dict[SpeakerLabel, SpeakerName] | None = Field(
+        default=None, max_length=MAX_SPEAKERS
+    )
+
+    @field_validator("speaker_map")
+    @classmethod
+    def _named(cls, v: dict[str, str] | None) -> dict[str, str] | None:
+        return None if v is None else {k: n for k, n in v.items() if n}
+
+
+class SpeakerNames(Body):
+    """Names for an episode's speakers, by label; "" or null takes a name away."""
+
+    names: dict[SpeakerLabel, SpeakerName | None] = Field(max_length=MAX_SPEAKERS)
+
+    @field_validator("names")
+    @classmethod
+    def _blank(cls, v: dict[str, str | None]) -> dict[str, str | None]:
+        return {k: n or None for k, n in v.items()}
 
 
 class Process(Body):

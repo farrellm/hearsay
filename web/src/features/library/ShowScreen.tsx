@@ -1,9 +1,9 @@
 import './library.css'
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useId, useState } from 'react'
 
-import { api, type EpisodeSummary, type Feed, type Policy, type Stage } from '@/api/client'
+import { api, type EpisodeSummary, type Feed, type FeedChange, type Stage } from '@/api/client'
 import { queries } from '@/api/queries'
 import { Artwork } from '@/components/Artwork'
 import { Sheet } from '@/components/Sheet'
@@ -193,8 +193,8 @@ function ShowSettings({
   const toast = useToast()
   const [confirming, setConfirming] = useState(false)
   const update = useMutation({
-    mutationFn: (policy: Policy) => api.updateFeed(feed.id, { policy }),
-    onSuccess: () => client.invalidateQueries(queries.feeds()),
+    mutationFn: (change: FeedChange) => api.updateFeed(feed.id, change),
+    onSettled: () => client.invalidateQueries(queries.feeds()),
   })
   const unsubscribe = useMutation({
     mutationFn: () => api.unsubscribe(feed.id),
@@ -205,7 +205,9 @@ function ShowSettings({
       onUnsubscribed()
     },
   })
-  const policy = update.variables ?? feed.policy
+  const pending = update.isPending ? update.variables : undefined
+  const policy = pending?.policy ?? feed.policy
+  const diarize = pending?.diarize ?? feed.diarize
 
   return (
     <Sheet title="Show settings" onClose={onClose}>
@@ -216,7 +218,7 @@ function ShowSettings({
             type="radio"
             name="show-policy"
             checked={policy === 'auto'}
-            onChange={() => update.mutate('auto')}
+            onChange={() => update.mutate({ policy: 'auto' })}
           />
           <span>Transcribe automatically</span>
         </label>
@@ -225,10 +227,23 @@ function ShowSettings({
             type="radio"
             name="show-policy"
             checked={policy === 'manual'}
-            onChange={() => update.mutate('manual')}
+            onChange={() => update.mutate({ policy: 'manual' })}
           />
           <span>Only when I choose</span>
         </label>
+      </fieldset>
+      <fieldset>
+        <legend>Speakers</legend>
+        <label className="choice">
+          <input
+            type="checkbox"
+            checked={diarize}
+            onChange={(e) => update.mutate({ diarize: e.target.checked })}
+          />
+          <span>Tell speakers apart</span>
+        </label>
+        <p className="row-note wrap">Turn this off for shows with one voice.</p>
+        {diarize && <DefaultNames feed={feed} />}
       </fieldset>
       <div className="danger-zone">
         {confirming ? (
@@ -255,5 +270,82 @@ function ShowSettings({
         )}
       </div>
     </Sheet>
+  )
+}
+
+/** How many "Speaker N is usually …" rows to offer: one past the last named, at least 3. */
+const MIN_DEFAULT_ROWS = 3
+const MAX_DEFAULT_ROWS = 12
+
+/**
+ * A show's default names (docs/ui.md §4.7): "Speaker 1 is usually …". Each is guessed for that
+ * speaker on the show's episodes, where you haven't named them, and shown as a guess. Saved
+ * when a field is left.
+ */
+function DefaultNames({ feed }: { feed: Feed }) {
+  const client = useQueryClient()
+  const id = useId()
+  const [draft, setDraft] = useState<Record<string, string>>(feed.speaker_map)
+  const save = useMutation({
+    mutationFn: (map: Record<string, string>) => api.updateFeed(feed.id, { speaker_map: map }),
+    onSettled: () =>
+      Promise.all(
+        [['feeds'], ['episodes'], ['speakers'], ['search']].map((queryKey) =>
+          client.invalidateQueries({ queryKey }),
+        ),
+      ),
+  })
+  const last = Math.max(
+    -1,
+    ...Object.keys(draft)
+      .filter((k) => draft[k]?.trim())
+      .map((k) => Number(k.slice(1))),
+  )
+  const rows = Math.min(MAX_DEFAULT_ROWS, Math.max(MIN_DEFAULT_ROWS, last + 2))
+  const commit = () => {
+    const map = Object.fromEntries(
+      Object.entries(draft)
+        .map(([k, v]) => [k, v.trim()] as const)
+        .filter(([, v]) => v !== ''),
+    )
+    const saved = feed.speaker_map
+    const same =
+      Object.keys(map).length === Object.keys(saved).length &&
+      Object.entries(map).every(([k, v]) => saved[k] === v)
+    if (!same) save.mutate(map)
+  }
+
+  return (
+    <div className="default-names">
+      <p className="row-note wrap">
+        Default names, guessed on new and transcribed episodes until you rename someone:
+      </p>
+      {Array.from({ length: rows }, (_, k) => {
+        const label = `S${k}`
+        return (
+          <label key={label} className="default-name" htmlFor={`${id}-${label}`}>
+            <span>Speaker {k + 1} is usually</span>
+            <input
+              id={`${id}-${label}`}
+              className="text-field"
+              value={draft[label] ?? ''}
+              placeholder="No default"
+              maxLength={100}
+              autoComplete="off"
+              onChange={(e) => setDraft({ ...draft, [label]: e.target.value })}
+              onBlur={commit}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') commit()
+              }}
+            />
+          </label>
+        )
+      })}
+      {save.isError && (
+        <p className="form-error" role="alert">
+          Couldn't save the names: {save.error.message}
+        </p>
+      )}
+    </div>
   )
 }

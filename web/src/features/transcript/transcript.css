@@ -70,6 +70,7 @@
   font-size: var(--t-sm);
   line-height: var(--t-sm-lh);
   font-weight: 700;
+  cursor: pointer; /* tapping it opens the rename sheet */
 }
 
 /* Machine guesses look like guesses (principle 5). */
@@ -228,6 +229,36 @@
   display: grid;
   gap: 8px;
   padding-bottom: 8px;
+}
+
+/* The rename sheet. */
+.speaker-form {
+  display: grid;
+  gap: 12px;
+}
+
+.speaker-form > .field {
+  font-weight: 700;
+}
+
+.speaker-guess {
+  display: grid;
+  gap: 8px;
+}
+
+.speaker-form .choice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+}
+
+.speaker-form .choice input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--pen);
 }
 
 @media (prefers-reduced-motion: reduce) {

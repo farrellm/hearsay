@@ -86,8 +86,18 @@ export interface Feed {
   policy: Policy
   backfill_n: number
   diarize: boolean
+  /** Default names for its speakers, by label ("S0": "Dana"): guessed on its episodes. */
+  speaker_map: Record<string, string>
   error: string | null
   last_polled_at: string | null
+}
+
+/** A change to a show's settings. `speaker_map` is the whole map; a name of "" is none. */
+export interface FeedChange {
+  policy?: Policy
+  diarize?: boolean
+  default_speed?: number
+  speaker_map?: Record<string, string>
 }
 
 export interface EpisodeSummary {
@@ -581,8 +591,7 @@ export const api = {
   feed: (id: number) => request<FeedDetail>('GET', `/feeds/${id}`),
   previewFeed: (url: string) => request<FeedPreview>('POST', '/feeds/preview', { url }),
   subscribe: (body: Subscribe) => request<Feed>('POST', '/feeds', body),
-  updateFeed: (id: number, body: { policy?: Policy; diarize?: boolean; default_speed?: number }) =>
-    request<Feed>('PATCH', `/feeds/${id}`, body),
+  updateFeed: (id: number, body: FeedChange) => request<Feed>('PATCH', `/feeds/${id}`, body),
   unsubscribe: (id: number) => request<undefined>('DELETE', `/feeds/${id}`),
   refreshFeed: (id: number) => request<Feed>('POST', `/feeds/${id}/refresh`),
   importOpml: (file: Blob) =>
@@ -595,6 +604,10 @@ export const api = {
   episode: (id: number) => request<EpisodeDetail>('GET', `/episodes/${id}`),
   transcript: (id: number) => request<Transcript>('GET', `/episodes/${id}/transcript`),
   mentions: (id: number) => request<Mention[]>('GET', `/episodes/${id}/items`),
+  /** Name an episode's speakers, by label; null takes a name away. A name given here is
+   * never a guess. Answers with the episode's speakers. */
+  renameSpeakers: (id: number, names: Record<string, string | null>) =>
+    request<Speaker[]>('PATCH', `/episodes/${id}/speakers`, { names }),
   savePlayback: (id: number, body: PlaybackUpdate) =>
     request<undefined>('PUT', `/playback/${id}`, body),
   session: () => request<SessionStatus>('GET', '/session'),

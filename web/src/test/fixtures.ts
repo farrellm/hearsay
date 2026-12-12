@@ -52,6 +52,7 @@ export function gridlockDetail(changes: Partial<FeedDetail['feed']> = {}): FeedD
       policy: 'auto',
       backfill_n: 10,
       diarize: true,
+      speaker_map: {},
       error: null,
       last_polled_at: '2026-11-01T10:00:00+00:00',
       ...changes,

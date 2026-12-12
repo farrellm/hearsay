@@ -40,6 +40,7 @@ import {
   speakerName,
 } from './model'
 import { SegmentSheet } from './SegmentSheet'
+import { SpeakerSheet } from './SpeakerSheet'
 
 /** Holding this long on a word plays from it; on the gutter, opens the segment's actions. */
 const LONG_PRESS_MS = 500
@@ -156,6 +157,7 @@ function TranscriptView({
 
   // ── Gestures (docs/ui.md §4.1) ──
   const [sheet, setSheet] = useState<number | null>(null)
+  const [renaming, setRenaming] = useState<string | null>(null)
   const [flash, setFlash] = useState<{ row: number; word: number } | null>(null)
   useAutoDismiss(flash, 600, () => setFlash(null))
   const playFrom = useCallback(
@@ -169,6 +171,7 @@ function TranscriptView({
     current ? player.seek(ad.end) : player.load(episode, { at: ad.end, play: true })
   const gestures = useGestures(rows, {
     tap: (row) => playFrom(rows[row]?.start ?? 0),
+    tapSpeaker: (row) => setRenaming(rows[row]?.speaker ?? null),
     holdWord: (row, word) => {
       const w = rows[row]?.words[word]
       if (!w) return
@@ -270,8 +273,20 @@ function TranscriptView({
         <SegmentSheet
           episode={episode}
           row={sheetRow}
-          speaker={sheetRow.speaker === null ? undefined : names.get(sheetRow.speaker)?.name}
+          speaker={sheetRow.speaker === null ? undefined : names.get(sheetRow.speaker)}
+          onRename={() => {
+            setSheet(null)
+            setRenaming(sheetRow.speaker)
+          }}
           onClose={() => setSheet(null)}
+        />
+      )}
+      {renaming !== null && (
+        <SpeakerSheet
+          episode={episode}
+          label={renaming}
+          speakers={speakers}
+          onClose={() => setRenaming(null)}
         />
       )}
     </section>
@@ -532,6 +547,8 @@ function reducedMotion(): boolean {
 
 interface GestureActions {
   tap: (row: number) => void
+  /** A tap on the speaker's name at the start of a turn. */
+  tapSpeaker: (row: number) => void
   holdWord: (row: number, word: number) => void
   holdGutter: (row: number) => void
 }
@@ -590,7 +607,9 @@ function useGestures(rows: Row[], actions: GestureActions) {
       const row = rowOf(e.target)
       // A click that ends a text selection is selecting, not seeking.
       if (row === null || !window.getSelection()?.isCollapsed) return
-      actions.tap(row)
+      // A speaker's name opens the rename sheet.
+      if (e.target instanceof Element && e.target.closest('.speaker')) actions.tapSpeaker(row)
+      else actions.tap(row)
     },
     onKeyDown: (e: KeyboardEvent<HTMLElement>) => {
       if (e.key !== 'Enter' && e.key !== ' ') return

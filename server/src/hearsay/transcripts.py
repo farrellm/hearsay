@@ -48,7 +48,11 @@ class TranscriptStore:
             gpu_seconds=gpu_seconds,
         )
         with self.db.transaction():
-            return self.db.add_transcript(row, segments, transcript.speakers)
+            # The show's default names, as guesses (design.md §5.1).
+            episode = self.db.episode(episode_id)
+            feed = self.db.feed(episode["feed_id"]) if episode else None
+            guesses = feed["speaker_map"] if feed else {}
+            return self.db.add_transcript(row, segments, transcript.speakers, guesses)
 
     def path(self, relative: str) -> Path:
         return self.data_dir / relative

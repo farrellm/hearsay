@@ -246,3 +246,24 @@ legend {
 .settings-row .row-note {
   white-space: normal;
 }
+
+/* Show settings: "Speaker 1 is usually …". */
+.default-names {
+  display: grid;
+  gap: 8px;
+  padding-top: 8px;
+}
+
+.default-name {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 10px;
+}
+
+.choice input[type='checkbox'] {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--pen);
+}
