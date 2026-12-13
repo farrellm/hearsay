@@ -44,6 +44,9 @@ class FeedRow(TypedDict):
     audio_keep_days: int | None
     error: str | None
     created_at: str
+    notify: bool  # announce its new transcripts (Web Push)
+    failing_since: str | None  # when the polls now failing began
+    failure_announced: bool
 
 
 class FeedUpdate(TypedDict, total=False):
@@ -65,6 +68,9 @@ class FeedUpdate(TypedDict, total=False):
     default_speed: float | None
     podcast_guid: str | None
     error: str | None
+    notify: bool
+    failing_since: str | None
+    failure_announced: bool
 
 
 class FeedSummary(TypedDict):
@@ -461,3 +467,30 @@ class CreditRow(TypedDict):
     artwork: str | None
     role: str | None
     href: str | None
+
+
+class PushSubscriptionRow(TypedDict):
+    """A device subscribed to Web Push."""
+
+    endpoint: str
+    keys: dict[str, str]  # p256dh, auth
+    created_at: str
+
+
+class TranscribedRow(TypedDict):
+    """An episode a session transcribed, for the "N new episodes transcribed" notification."""
+
+    id: int
+    title: str | None
+    feed_id: int
+    feed_title: str | None
+
+
+class FailingFeed(TypedDict):
+    """A show whose polls have failed for a while, not yet announced."""
+
+    id: int
+    title: str | None
+    url: str
+    error: str | None
+    failing_since: str

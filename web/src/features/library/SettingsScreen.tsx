@@ -2,9 +2,10 @@ import './library.css'
 
 import { OPML_EXPORT_URL } from '@/api/client'
 
+import { DeviceNotifications } from './Notifications'
 import { OpmlImport } from './OpmlImport'
 
-/** Settings, reached from the Library header. Shows in and out as OPML for now. */
+/** Settings, reached from the Library header: shows in and out as OPML, and notifications. */
 export function SettingsScreen() {
   return (
     <section className="settings">
@@ -28,6 +29,8 @@ export function SettingsScreen() {
           Export
         </a>
       </div>
+      <h2 className="settings-group">Notifications</h2>
+      <DeviceNotifications />
     </section>
   )
 }

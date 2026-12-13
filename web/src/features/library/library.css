@@ -247,6 +247,18 @@ legend {
   white-space: normal;
 }
 
+.settings .settings-group {
+  padding-top: 24px;
+}
+
+.settings-row .switch {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin: 0;
+  accent-color: var(--pen);
+}
+
 /* Show settings: "Speaker 1 is usually …". */
 .default-names {
   display: grid;

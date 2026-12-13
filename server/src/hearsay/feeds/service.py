@@ -60,18 +60,21 @@ class Imported:
 
 
 class Feeds:
-    def __init__(
+    def __init__(  # noqa: PLR0913 - the services it works with, and hooks
         self,
         db: Database,
         http: httpx2.AsyncClient,
         images: ImageCache,
         rng: random.Random | None = None,
+        *,
         queued: Callable[[], None] = lambda: None,
+        polled: Callable[[], None] = lambda: None,
     ) -> None:
         self.db = db
         self.http = http
         self.images = images
         self.queued = queued  # called after work was queued
+        self.polled = polled  # called after each round of polls (shows failing get announced)
         self.rng = rng or random.Random()  # noqa: S311 (jitter, not secrets)
         self._wake = asyncio.Event()
         self._locks: dict[int, asyncio.Lock] = {}
@@ -164,6 +167,7 @@ class Feeds:
             due = self.db.feeds_due(now())
             if due:
                 await asyncio.gather(*(self._poll_limited(feed_id) for feed_id in due))
+                self.polled()
             self._wake.clear()
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(self._wake.wait(), TICK_S)
@@ -196,9 +200,10 @@ class Feeds:
 
     def _failed(self, feed_id: int, error: str) -> None:
         log.warning("feed %d: %s", feed_id, error)
-        self.db.update_feed(
-            feed_id, error=error, last_polled_at=now(), next_poll_at=self._next_poll(feed_id)
-        )
+        at = now()
+        with self.db.transaction():
+            self.db.feed_failed(feed_id, error, at)
+            self.db.update_feed(feed_id, last_polled_at=at, next_poll_at=self._next_poll(feed_id))
 
     def _apply(self, feed_id: int, fetched: Fetched, parsed: ParsedFeed | None) -> None:
         """Store a successful fetch: the feed's metadata, its episodes and what to queue."""
@@ -214,8 +219,8 @@ class Feeds:
                 etag=fetched.etag,
                 last_modified=fetched.last_modified,
                 last_polled_at=polled_at,
-                error=None,
             )
+            self.db.feed_polled(feed_id)
             if parsed is not None:
                 self._store(feed, parsed)
         self.db.update_feed(feed_id, next_poll_at=self._next_poll(feed_id))

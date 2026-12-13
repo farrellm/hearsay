@@ -88,6 +88,8 @@ export interface Feed {
   diarize: boolean
   /** Default names for its speakers, by label ("S0": "Dana"): guessed on its episodes. */
   speaker_map: Record<string, string>
+  /** Announce its new transcripts on the devices with notifications on. */
+  notify: boolean
   error: string | null
   last_polled_at: string | null
 }
@@ -96,6 +98,7 @@ export interface Feed {
 export interface FeedChange {
   policy?: Policy
   diarize?: boolean
+  notify?: boolean
   default_speed?: number
   speaker_map?: Record<string, string>
 }
@@ -638,6 +641,11 @@ export const api = {
       `/items/${id}`,
       change,
     ),
+  pushKey: () => request<{ public_key: string }>('GET', '/push'),
+  pushSubscribe: (sub: PushSubscriptionJSON) =>
+    request<{ subscribed: boolean }>('POST', '/push/subscribe', sub),
+  pushUnsubscribe: (endpoint: string) =>
+    request<{ unsubscribed: boolean }>('POST', '/push/unsubscribe', { endpoint }),
 }
 
 /** Save the place as the page goes away: a beacon outlives the page, where fetch may not. */

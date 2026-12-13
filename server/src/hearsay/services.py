@@ -25,6 +25,7 @@ from hearsay.gpu.session import SessionManager
 from hearsay.gpu.worker_client import WorkerClient
 from hearsay.media.download import AudioStore
 from hearsay.media.images import ImageCache
+from hearsay.push import Push, Sender
 from hearsay.search.embedder import Embedder, OnnxEmbedder
 from hearsay.search.index import Indexes
 from hearsay.search.vectors import VectorIndex
@@ -51,6 +52,7 @@ class Services:
     indexes: Indexes
     vectors: VectorIndex
     resolver: Resolver
+    push: Push
     # One runner per kind of mention; none when no extraction provider is configured.
     extracts: list[Extracts] = field(default_factory=list)
     # Run the poller, the stage runners and the GPU scheduler (tests drive them themselves).
@@ -79,6 +81,7 @@ class Services:
             with contextlib.suppress(asyncio.CancelledError):
                 await task
         self._tasks.clear()
+        await self.push.drain()  # what the session's end announced
         await self.sessions.aclose()
         await self.feeds.aclose()
         await self.http.aclose()
@@ -95,6 +98,7 @@ def build_services(  # noqa: PLR0913 - tests replace the outside world, piece by
     worker_factory: Callable[[Tunnel], WorkerClient] | None = None,
     embedder: Embedder | None = None,
     provider: Provider | None = None,
+    push_sender: Sender | None = None,
 ) -> Services:
     config.data_dir.mkdir(parents=True, exist_ok=True)
     db = Database(config.db_path)
@@ -119,6 +123,8 @@ def build_services(  # noqa: PLR0913 - tests replace the outside world, piece by
         return WorkerClient(f"http://127.0.0.1:{tunnel.local_port}")
 
     budget = Budget(config, db, cli)
+    push = Push(db, budget, config.vapid_key_file, config.push.subject, send=push_sender)
+    budget.on_read = push.check_budget
     sessions = SessionManager(
         config, db, cli, tunnel_factory or ssh_tunnel, worker_factory or worker_client, budget
     )
@@ -145,7 +151,16 @@ def build_services(  # noqa: PLR0913 - tests replace the outside world, piece by
     downloads = Downloads(db, http, audio, queued, changed)
     prepares = Prepares(db, audio, queued, changed)
     transcriber = Transcriber(
-        config, db, sessions, audio, transcripts, budget, bus, queued, changed
+        config,
+        db,
+        sessions,
+        audio,
+        transcripts,
+        budget,
+        bus,
+        queued,
+        changed,
+        ended=push.session_ended,
     )
     embedder = embedder or OnnxEmbedder()
     if provider is None and config.anthropic.api_key_file is not None:
@@ -181,7 +196,7 @@ def build_services(  # noqa: PLR0913 - tests replace the outside world, piece by
         bus=bus,
         http=http,
         images=images,
-        feeds=Feeds(db, http, images, queued=polled),
+        feeds=Feeds(db, http, images, queued=polled, polled=push.check_feeds),
         audio=audio,
         downloads=downloads,
         prepares=prepares,
@@ -193,6 +208,7 @@ def build_services(  # noqa: PLR0913 - tests replace the outside world, piece by
         indexes=indexes,
         vectors=VectorIndex(db, embedder.model),
         resolver=resolver,
+        push=push,
         extracts=extracts,
         background=background,
     )

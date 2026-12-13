@@ -1,10 +1,12 @@
 import asyncio
 import io
+import json
 import shutil
 import subprocess
 from collections.abc import AsyncIterator, Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import httpx2
 import pytest
@@ -120,6 +122,22 @@ class FakeWeb:
         return sum(1 for r in self.requests if str(r.url) == url)
 
 
+@dataclass
+class Pushed:
+    """A push service: what it was sent, as (endpoint, payload), and what it answers."""
+
+    sent: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
+    status: int | None = 201
+
+    async def __call__(self, subscription: dict[str, Any], payload: str) -> int | None:
+        self.sent.append((subscription["endpoint"], json.loads(payload)))
+        return self.status
+
+    @property
+    def titles(self) -> list[str]:
+        return [p["title"] for _, p in self.sent]
+
+
 def _encode(path: Path, *args: str) -> bytes:
     subprocess.run(
         [
@@ -172,9 +190,16 @@ def web() -> FakeWeb:
 
 
 @pytest.fixture
-def client(config: Config, web: FakeWeb) -> Iterator[TestClient]:
+def pushed() -> Pushed:
+    return Pushed()
+
+
+@pytest.fixture
+def client(config: Config, web: FakeWeb, pushed: Pushed) -> Iterator[TestClient]:
     def services(c: Config) -> Services:
-        return build_services(c, web.client(), background=False, embedder=FakeEmbedder())
+        return build_services(
+            c, web.client(), background=False, embedder=FakeEmbedder(), push_sender=pushed
+        )
 
     with TestClient(create_app(config, services)) as c:
         yield c

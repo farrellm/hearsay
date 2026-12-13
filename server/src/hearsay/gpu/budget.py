@@ -51,6 +51,7 @@ class Budget:
         self.clock = clock  # local time, aware
         self.usage: Usage | None = None
         self.usage_at: datetime | None = None
+        self.on_read: Callable[[], None] = lambda: None  # after each reading of the account
         self._lock = asyncio.Lock()
 
     async def read(self) -> Usage | None:
@@ -61,6 +62,10 @@ class Budget:
             log.warning("colab usage failed: %s", e)
             return None
         self.usage, self.usage_at = usage, self.clock()
+        try:
+            self.on_read()
+        except Exception:
+            log.exception("after reading the account's units")
         return usage
 
     async def refresh(self, max_age: timedelta = USAGE_TTL) -> None:

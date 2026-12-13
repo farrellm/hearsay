@@ -88,6 +88,7 @@ class Transcriber:
         queued: Callable[[], None],
         changed: Callable[[int], None] = lambda _: None,
         intervals: Intervals | None = None,
+        ended: Callable[[int], None] = lambda _: None,
     ) -> None:
         self.config = config
         self.db = db
@@ -98,6 +99,7 @@ class Transcriber:
         self.bus = bus
         self.queued = queued  # called when this queued another stage (a missing prepare)
         self.changed = changed  # called with an episode whose transcription moved on
+        self.ended = ended  # called with a session that ended
         self.iv = intervals or Intervals()
         self.progress: dict[int, Progress] = {}  # by episode
         self.error: str | None = None  # why the last session failed to start
@@ -361,12 +363,18 @@ class Transcriber:
                     self._start_after = time.monotonic() + self.iv.start_backoff
                     return
             self.error = None
+            session = self.sessions.session
             reason = "server stopped"  # if the drain is cancelled: the server is shutting down
             try:
                 reason = await self._drain(resumed=rule is None)
             finally:
                 await self._cancel_jobs()
                 await self._end(reason)
+                if session is not None:
+                    try:
+                        self.ended(session["id"])
+                    except Exception:
+                        log.exception("after session %d ended", session["id"])
         finally:
             if self._stop_requested:
                 self.db.lower_priority(TRANSCRIBE, Priority.NOW, Priority.NEW)

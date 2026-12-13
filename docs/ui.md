@@ -115,7 +115,11 @@ Scale (iOS body = 17 px, ratio about 1.2, rounded to whole pixels):
 ```
 
 - **Library**, **Search**, **Books** and **Up Next** are the four tabs. Settings is reached
-  from the Library header.
+  from the Library header: OPML import and export, and notifications on this device (one
+  switch; turning a show's notifications on turns it on too, since iOS asks only from a tap).
+  Where they can't be had it says why: "To get notifications, add Hearsay to your Home
+  Screen: tap Share, then Add to Home Screen", or "Notifications for Hearsay are turned off in
+  Settings."
 - The **episode screen** is pushed on top of any tab. When the episode is the one playing, it
   is the player: the same screen with the controls docked at the bottom, not a separate modal.
 - The **mini-player** expands into the episode screen with a shared-element transition
@@ -405,7 +409,7 @@ Reached from a show's page. One screen, grouped:
 - **Playback:** default speed.
 - **Storage:** keep audio for 30 days after playing, or forever, with "Keep forever if you want
   timestamps to stay exact."
-- **Notifications:** "Tell me when new episodes are transcribed".
+- **Notifications:** "Tell me when new episodes are transcribed" (off by default).
 - **Unsubscribe**, in `--alert`, with a choice to keep or delete the transcripts.
 
 ## 5. Behavior details
@@ -430,8 +434,13 @@ Motion is reserved for things you caused, plus one ambient effect: the marker.
 - **Errors** say what happened and the next step, in the interface's voice, without
   apologizing: "Couldn't reach the server. Check that Tailscale is connected." Errors on a
   stage show the stage, the reason and **Try again**.
-- **Notifications** (Web Push): "5 new episodes transcribed: Gridlock, Long Division and 1
-  more." Budget: "Hearsay has used 45 of 50 compute units this month."
+- **Notifications** (Web Push), one per session: "5 new episodes transcribed", with the
+  shows ("Gridlock, Long Division and 1 more"); for one episode, "New episode transcribed",
+  which opens it. Budget: "Hearsay has used 45 of 50 compute units this month" (at 90%), then
+  "This month's budget is used up", and "Transcription is paused" below the reserve, each
+  once. A show failing for a day: "Gridlock hasn't updated for a day", with the reason
+  (shows failing together are one notification). Tapping one opens the episode, or the
+  Library.
 
 ### 5.3 Accessibility
 

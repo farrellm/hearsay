@@ -57,6 +57,17 @@ function Shell() {
   const player = usePlayer()
   const health = useQuery(queries.health())
   useServerEvents()
+  useNotificationTaps((url) => {
+    const target = episodeFromUrl(new URL(url, window.location.origin))
+    if (target) {
+      openEpisode(target.id, target.t)
+      return
+    }
+    // Anything else ("5 new episodes", the budget, a show failing) opens the Library.
+    if (episode) closeEpisode()
+    setTab('Library')
+    setLibrary({ kind: 'shows' })
+  })
   const toShows = () => setLibrary({ kind: 'shows' })
   const toBooks = () => setBooks({ kind: 'list' })
   const nestedBook = tab === 'Books' && books.kind !== 'list'
@@ -171,6 +182,24 @@ function Shell() {
       </div>
     </div>
   )
+}
+
+/** A notification tapped while the app is open: the service worker posts where it goes. A
+ * cold start opens that URL instead. */
+function useNotificationTaps(open: (url: string) => void) {
+  const latest = useRef(open)
+  useEffect(() => {
+    latest.current = open
+  })
+  useEffect(() => {
+    if (!('serviceWorker' in navigator)) return
+    const sw = navigator.serviceWorker
+    const onMessage = (e: MessageEvent<{ type?: string; url?: string } | null>) => {
+      if (e.data?.type === 'open' && e.data.url) latest.current(e.data.url)
+    }
+    sw.addEventListener('message', onMessage)
+    return () => sw.removeEventListener('message', onMessage)
+  }, [])
 }
 
 /**

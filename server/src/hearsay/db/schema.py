@@ -384,6 +384,21 @@ MIGRATIONS: tuple[str, ...] = (
     );
     CREATE INDEX credits_entity ON credits (entity_id);
     """,
+    # 11: M6.2 Web Push: the devices subscribed, the shows whose new transcripts are announced,
+    # and how long a show has failed to update (it's announced once, after a day).
+    """
+    CREATE TABLE push_subscriptions (
+        endpoint TEXT PRIMARY KEY,
+        keys TEXT NOT NULL,  -- JSON {p256dh, auth}
+        created_at TEXT NOT NULL
+    );
+
+    ALTER TABLE feeds ADD COLUMN notify INTEGER NOT NULL DEFAULT 0;
+    -- When the polls that are failing began (NULL: the last one worked), and whether that
+    -- was announced.
+    ALTER TABLE feeds ADD COLUMN failing_since TEXT;
+    ALTER TABLE feeds ADD COLUMN failure_announced INTEGER NOT NULL DEFAULT 0;
+    """,
 )
 
 SCHEMA_VERSION = len(MIGRATIONS)

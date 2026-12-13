@@ -12,6 +12,8 @@ import { useToast } from '@/components/toast'
 import { usePlayedChange, useQueueChange } from '@/features/player/actions'
 import { formatDate, formatDuration } from '@/lib/format'
 
+import { ShowNotifications } from './Notifications'
+
 /** A show's page: its episodes, newest first (docs/ui.md §4.2). */
 export function ShowScreen({
   id,
@@ -245,6 +247,7 @@ function ShowSettings({
         <p className="row-note wrap">Turn this off for shows with one voice.</p>
         {diarize && <DefaultNames feed={feed} />}
       </fieldset>
+      <ShowNotifications feed={feed} />
       <div className="danger-zone">
         {confirming ? (
           <>

@@ -33,7 +33,7 @@ from hearsay_worker.pipeline import (
     Turn,
 )
 
-from .conftest import FakeWeb
+from .conftest import FakeWeb, Pushed
 from .embed_fakes import FakeEmbedder
 
 
@@ -251,6 +251,7 @@ class Gpu:
         key.write_text("fake key")
         self.web = web
         self.tunnels: list[FakeTunnel] = []
+        self.pushed = Pushed()
 
     def _new_vm(self) -> None:
         self.vms += 1
@@ -303,6 +304,7 @@ class Gpu:
             tunnel_factory=self.tunnel,
             worker_factory=self.worker,
             embedder=FakeEmbedder(),
+            push_sender=self.pushed,
         )
         svc.sessions.iv = FastSession()
         svc.transcriber.iv = FastScheduler()

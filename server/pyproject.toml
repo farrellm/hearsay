@@ -18,6 +18,8 @@ dependencies = [
     "huggingface-hub>=2.5.0",
     "numpy>=2.5.5",
     "anthropic>=2.19.0",
+    "pywebpush>=2.5.0",  # Web Push (design.md §9.2)
+    "py-vapid>=1.9",
 ]
 
 [tool.uv.sources]

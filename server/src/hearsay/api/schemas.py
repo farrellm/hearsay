@@ -36,6 +36,7 @@ MAX_SPEAKERS = 200
 class FeedPatch(Body):
     policy: Policy | None = None
     diarize: bool | None = None
+    notify: bool | None = None  # announce its new transcripts (Web Push)
     default_speed: float | None = Field(default=None, ge=MIN_SPEED, le=MAX_SPEED)
     # The show's default names ("S0 is usually Dana"), guessed on its episodes; the whole map.
     speaker_map: dict[SpeakerLabel, SpeakerName] | None = Field(
@@ -46,6 +47,22 @@ class FeedPatch(Body):
     @classmethod
     def _named(cls, v: dict[str, str] | None) -> dict[str, str] | None:
         return None if v is None else {k: n for k, n in v.items() if n}
+
+
+class PushKeys(BaseModel):
+    p256dh: Annotated[str, Field(min_length=1, max_length=200)]
+    auth: Annotated[str, Field(min_length=1, max_length=100)]
+
+
+class PushSubscription(BaseModel):
+    """A browser's `PushSubscription.toJSON()` (with `expirationTime`, which is ignored)."""
+
+    endpoint: Annotated[str, Field(pattern=r"^https://", max_length=2000)]
+    keys: PushKeys
+
+
+class PushEndpoint(Body):
+    endpoint: Annotated[str, Field(max_length=2000)]
 
 
 class SpeakerNames(Body):

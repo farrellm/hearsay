@@ -1,5 +1,6 @@
-// Hearsay service worker: keeps the app shell available offline. The API and audio are
-// never cached here (offline episodes are M7.1, design.md §13). Web Push arrives in M6.2.
+// Hearsay service worker: keeps the app shell available offline and shows Web Push
+// notifications (design.md §9.2). The API and audio are never cached here (offline episodes
+// are M7.1, design.md §13).
 
 const CACHE = 'hearsay-shell-v1'
 const SHELL = ['/', '/manifest.webmanifest', '/icon.svg', '/apple-touch-icon.png']
@@ -61,5 +62,39 @@ self.addEventListener('fetch', (event) => {
         return response
       })
       .catch(() => caches.match(key).then((hit) => hit ?? Response.error())),
+  )
+})
+
+// A notification from the server: {title, body, tag, url}.
+self.addEventListener('push', (event) => {
+  let data
+  try {
+    data = event.data ? event.data.json() : {}
+  } catch {
+    data = { title: event.data ? event.data.text() : 'Hearsay' }
+  }
+  event.waitUntil(
+    self.registration.showNotification(data.title || 'Hearsay', {
+      body: data.body || undefined,
+      tag: data.tag || undefined,
+      icon: '/icon-192.png',
+      data: { url: data.url || '/' },
+    }),
+  )
+})
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close()
+  const url = (event.notification.data && event.notification.data.url) || '/'
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windows) => {
+      const open = windows[0]
+      if (open) {
+        // The app is running: tell it where to go rather than reloading it (and the player).
+        open.postMessage({ type: 'open', url })
+        return open.focus()
+      }
+      return self.clients.openWindow(url)
+    }),
   )
 })

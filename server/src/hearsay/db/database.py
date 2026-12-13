@@ -24,6 +24,7 @@ from hearsay.db.rows import (
     EpisodeRow,
     EpisodeSummary,
     EpisodeUpdate,
+    FailingFeed,
     FeedRow,
     FeedSummary,
     FeedUpdate,
@@ -37,6 +38,7 @@ from hearsay.db.rows import (
     PersonRow,
     PlaybackRow,
     Policy,
+    PushSubscriptionRow,
     QueueItem,
     SearchFilters,
     SegmentFields,
@@ -45,6 +47,7 @@ from hearsay.db.rows import (
     Sort,
     SpeakerRow,
     TaskRow,
+    TranscribedRow,
     TranscriptRow,
     Work,
     WorkRow,
@@ -154,6 +157,35 @@ class Database:
             """
         )
         return _rows(rows, FeedSummary)
+
+    def feed_failed(self, id_: int, error: str, at: str) -> None:
+        """A poll failed: the first of a run starts the clock on it."""
+        self.conn.execute(
+            "UPDATE feeds SET error = ?, failing_since = coalesce(failing_since, ?) WHERE id = ?",
+            [error, at, id_],
+        )
+
+    def feed_polled(self, id_: int) -> None:
+        """A poll worked: whatever was failing is over (and may be announced again)."""
+        self.conn.execute(
+            "UPDATE feeds SET error = NULL, failing_since = NULL, failure_announced = 0"
+            " WHERE id = ?",
+            [id_],
+        )
+
+    def failing_feeds(self, since: str) -> list[FailingFeed]:
+        """Shows failing since before `since` that haven't been announced."""
+        rows = self.conn.execute(
+            "SELECT id, title, url, error, failing_since FROM feeds"
+            " WHERE failing_since <= ? AND NOT failure_announced ORDER BY failing_since, id",
+            [since],
+        )
+        return _rows(rows, FailingFeed)
+
+    def failures_announced(self, ids: Iterable[int]) -> None:
+        self.conn.executemany(
+            "UPDATE feeds SET failure_announced = 1 WHERE id = ?", [[i] for i in ids]
+        )
 
     def newest_published_at(self, feed_id: int) -> str | None:
         row = self.conn.execute(
@@ -584,6 +616,18 @@ class Database:
         ).fetchone()
         n: int = row[0]
         return n
+
+    def transcribed_to_announce(self, session_id: int) -> list[TranscribedRow]:
+        """The episodes the session transcribed from shows that announce them, in the order
+        they were done."""
+        rows = self.conn.execute(
+            "SELECT e.id, e.title, e.feed_id, f.title AS feed_title FROM tasks t"
+            " JOIN episodes e ON e.id = t.episode_id JOIN feeds f ON f.id = e.feed_id"
+            " WHERE t.session_id = ? AND t.stage = 'transcribe' AND t.status = 'done'"
+            " AND f.notify GROUP BY e.id ORDER BY max(t.updated_at), e.id",
+            [session_id],
+        )
+        return _rows(rows, TranscribedRow)
 
     def real_time_factor(self, gpu: str, recent: int = 50) -> float | None:
         """Audio seconds per GPU second over the last `recent` transcriptions on `gpu`
@@ -1447,6 +1491,28 @@ class Database:
             [key, json.dumps(value)],
         )
 
+    # -- Web Push subscriptions -------------------------------------------------------------
+
+    def add_push_subscription(self, endpoint: str, keys: Mapping[str, str]) -> None:
+        self.conn.execute(
+            "INSERT INTO push_subscriptions (endpoint, keys, created_at) VALUES (?, ?, ?)"
+            " ON CONFLICT (endpoint) DO UPDATE SET keys = excluded.keys",
+            [endpoint, json.dumps(dict(keys)), now()],
+        )
+
+    def delete_push_subscription(self, endpoint: str) -> bool:
+        cur = self.conn.execute("DELETE FROM push_subscriptions WHERE endpoint = ?", [endpoint])
+        return cur.rowcount > 0
+
+    def push_subscriptions(self) -> list[PushSubscriptionRow]:
+        rows = self.conn.execute("SELECT * FROM push_subscriptions ORDER BY created_at")
+        subs = []
+        for row in rows:
+            sub = cast("PushSubscriptionRow", dict(row))
+            sub["keys"] = json.loads(row["keys"])
+            subs.append(sub)
+        return subs
+
     # -- images ----------------------------------------------------------------------------
 
     def image(self, url: str) -> ImageRow | None:
@@ -1518,5 +1584,7 @@ def _feed(row: sqlite3.Row | None) -> FeedRow | None:
         return None
     feed = cast("FeedRow", dict(row))
     feed["diarize"] = bool(feed["diarize"])
+    feed["notify"] = bool(feed["notify"])
+    feed["failure_announced"] = bool(feed["failure_announced"])
     feed["speaker_map"] = json.loads(row["speaker_map"])
     return feed

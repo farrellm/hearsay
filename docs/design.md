@@ -1,6 +1,6 @@
 # Hearsay — Design Document
 
-Status: draft, 2026-12-12. Phase 0 (spikes) is done; see [spikes.md](spikes.md). M1.1
+Status: draft, 2026-12-13. Phase 0 (spikes) is done; see [spikes.md](spikes.md). M1.1
 (skeleton), M1.2 (feeds) and M1.3 (downloads) are deployed as `hearsay.service`, and their
 checks passed (a month of polling with no unexplained errors; resume after `kill -9` with the
 same sha256). M1.4 (player) is built and deployed; its check (a week of use as your podcast
@@ -111,7 +111,13 @@ transcripts and on those already stored, never over a name you gave. A renamed e
 chunks are embedded again, so its names are searchable by meaning too; extraction isn't rerun.
 On a copy of the real library (33 transcripts), setting Advisory Opinions' two hosts as the
 defaults named 22 speakers in its 11 transcripts, which were re-embedded in the background, and
-the speaker filter then found only that person's lines (about 100 ms a search).
+the speaker filter then found only that person's lines (about 100 ms a search). M6.2 (Web Push)
+is built: the VAPID key, subscribing a device (Settings, or a show's "Tell me when new
+episodes are transcribed", which asks from the tap), a notification per session for what it
+transcribed from the shows that asked, budget warnings (90%, the cap, the reserve) once each,
+and shows failing for a day, once; a tapped notification opens its episode. It is tested
+against a fake push service and the fake Colab, and the migration ran on a copy of the real
+library. Its check (notifications arriving on the phone) waits for it to be deployed.
 
 ## 1. Overview
 
@@ -730,8 +736,12 @@ GPU's measured unit rate).
   view to `currentTime`. SSE reconnects automatically.
 - **Audio session interruptions** (calls, Siri): listen for `pause` without a user action,
   and don't auto-resume.
-- **Web Push notifications:** "N new episodes transcribed" (batched per drain), budget
-  warnings, feed errors. Off by default per feed.
+- **Web Push notifications** (`push.py`): "N new episodes transcribed", batched per
+  session and sent when it ends, counting only shows with notifications on (off by default);
+  budget warnings at 90% of the month's cap, at the cap, and below the reserve, each once
+  (per month, for the cap); and shows whose polls have failed for a day, once per run of
+  failures. The VAPID key pair is generated on first use (`[push] key_file`). Delivery is
+  best effort, and a subscription the push service calls gone (404, 410) is dropped.
 
 ## 10. Server API
 
@@ -739,7 +749,7 @@ GPU's measured unit rate).
 | --- | --- | --- |
 | GET/POST | `/api/feeds` | List; add `{url}` |
 | POST | `/api/feeds/import-opml` | Upload OPML; `GET /api/feeds/export-opml` |
-| GET/PATCH/DELETE | `/api/feeds/{id}` | Detail and episodes; edit the policy, diarization and default speaker names (`speaker_map`, the whole map); unsubscribe (keeps or purges data) |
+| GET/PATCH/DELETE | `/api/feeds/{id}` | Detail and episodes; edit the policy, diarization, notifications (`notify`) and default speaker names (`speaker_map`, the whole map); unsubscribe (keeps or purges data) |
 | POST | `/api/feeds/{id}/refresh` | Poll now |
 | GET | `/api/episodes` | Filtered list: feed, state, unplayed, has-transcript |
 | GET | `/api/episodes/{id}` | Metadata, playback, stage states, speakers, summary, ads, chapters (the feed's, else the summary's) |
@@ -760,7 +770,8 @@ GPU's measured unit rate).
 | GET/POST/DELETE | `/api/session` | GPU session state, budget, backlog estimate; start (Process now); stop |
 | GET | `/api/events` | SSE: task progress, session state, new episodes |
 | GET/PUT | `/api/settings` | |
-| POST | `/api/push/subscribe` | Web Push |
+| GET | `/api/push` | The VAPID public key (`applicationServerKey`) |
+| POST | `/api/push/subscribe` | Web Push: a `PushSubscription` (https endpoints only); `POST /api/push/unsubscribe` `{endpoint}` |
 
 ## 11. Frontend
 
