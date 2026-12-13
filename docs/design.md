@@ -117,7 +117,15 @@ episodes are transcribed", which asks from the tap), a notification per session 
 transcribed from the shows that asked, budget warnings (90%, the cap, the reserve) once each,
 and shows failing for a day, once; a tapped notification opens its episode. It is tested
 against a fake push service and the fake Colab, and the migration ran on a copy of the real
-library. Its check (notifications arriving on the phone) waits for it to be deployed.
+library. Its check (notifications arriving on the phone) waits for it to be deployed. M6.3
+(retention) is built: an hourly sweep deletes a played episode's audio once its show's
+`audio_keep_days` (30 by default, or forever) have passed since it was last played, never while
+the episode is on its way to a transcript, and keeps the sha256 and duration it was
+transcribed from. The episode then streams from its enclosure URL; when the stream's length
+differs from the transcribed audio's by more than 2 s, the episode screen says so, with
+"Download the original again" (Re-download, at Transcribe now's priority, with no new
+transcription). Show settings have the Storage choice. It is tested against the fake host,
+and the migration needs none (`feeds.audio_keep_days` was in the first schema).
 
 ## 1. Overview
 
@@ -626,7 +634,9 @@ data/
 ### 7.3 Retention
 
 - Originals: keep unplayed episodes. Delete played episodes' audio after `audio_keep_days`
-  (default 30), or never. Transcripts, items and the index are kept forever, since they're
+  (default 30, counted from when it was last played), or never (`media/retention.py`, hourly).
+  Audio an episode still needs for its transcript (an open download, prepare or transcribe
+  task) is kept. Transcripts, items and the index are kept forever, since they're
   small (about 100 KB per hour compressed).
 - An episode whose audio was deleted can still be played by streaming its enclosure URL.
   Because of dynamic ad insertion, the timestamps may then be off. The player compares the
@@ -749,11 +759,12 @@ GPU's measured unit rate).
 | --- | --- | --- |
 | GET/POST | `/api/feeds` | List; add `{url}` |
 | POST | `/api/feeds/import-opml` | Upload OPML; `GET /api/feeds/export-opml` |
-| GET/PATCH/DELETE | `/api/feeds/{id}` | Detail and episodes; edit the policy, diarization, notifications (`notify`) and default speaker names (`speaker_map`, the whole map); unsubscribe (keeps or purges data) |
+| GET/PATCH/DELETE | `/api/feeds/{id}` | Detail and episodes; edit the policy, diarization, notifications (`notify`), retention (`audio_keep_days`, `null` for forever) and default speaker names (`speaker_map`, the whole map); unsubscribe (keeps or purges data) |
 | POST | `/api/feeds/{id}/refresh` | Poll now |
 | GET | `/api/episodes` | Filtered list: feed, state, unplayed, has-transcript |
 | GET | `/api/episodes/{id}` | Metadata, playback, stage states, speakers, summary, ads, chapters (the feed's, else the summary's) |
 | POST | `/api/episodes/{id}/process` | Queue (with `now: true` = Process now) |
+| POST | `/api/episodes/{id}/download` | Re-download audio that retention deleted (§7.3), at once |
 | POST | `/api/episodes/{id}/retranscribe` | New transcript version |
 | GET | `/api/episodes/{id}/transcript` | The current transcript JSON (gzip) |
 | PATCH | `/api/episodes/{id}/speakers` | Rename speakers: `{names: {S1: "Marcus"}}` (`null` or `""` takes a name away); a name given here is never a guess |

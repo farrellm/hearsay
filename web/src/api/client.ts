@@ -90,6 +90,8 @@ export interface Feed {
   speaker_map: Record<string, string>
   /** Announce its new transcripts on the devices with notifications on. */
   notify: boolean
+  /** Days a played episode's audio is kept; null: forever (design.md §7.3). */
+  audio_keep_days: number | null
   error: string | null
   last_polled_at: string | null
 }
@@ -101,6 +103,8 @@ export interface FeedChange {
   notify?: boolean
   default_speed?: number
   speaker_map?: Record<string, string>
+  /** null keeps audio forever. */
+  audio_keep_days?: number | null
 }
 
 export interface EpisodeSummary {
@@ -197,6 +201,8 @@ interface TranscriptInfo {
   language: string | null
   word_count: number | null
   created_at: string
+  /** Seconds: the length of the audio it was transcribed from. */
+  duration_s: number | null
   speakers: Speaker[]
 }
 
@@ -604,6 +610,8 @@ export const api = {
     }),
   process: (episodeId: number, now = false) =>
     request<undefined>('POST', `/episodes/${episodeId}/process`, { now }),
+  /** Download the audio again (it was deleted after playing, so it streams), right away. */
+  redownload: (episodeId: number) => request<undefined>('POST', `/episodes/${episodeId}/download`),
   episode: (id: number) => request<EpisodeDetail>('GET', `/episodes/${id}`),
   transcript: (id: number) => request<Transcript>('GET', `/episodes/${id}/transcript`),
   mentions: (id: number) => request<Mention[]>('GET', `/episodes/${id}/items`),

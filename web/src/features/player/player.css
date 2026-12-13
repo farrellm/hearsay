@@ -507,3 +507,12 @@
   display: block;
   margin: 0 0 4px auto;
 }
+
+/* Lines may be off: the copy playing isn't the length of the one transcribed (docs/ui.md
+   §4.1). Informational, so --graphite, never --alert. */
+.offset-note {
+  padding: 12px 0;
+  color: var(--graphite);
+  font-size: var(--t-sm);
+  line-height: var(--t-sm-lh);
+}

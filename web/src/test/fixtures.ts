@@ -54,6 +54,7 @@ export function gridlockDetail(changes: Partial<FeedDetail['feed']> = {}): FeedD
       diarize: true,
       speaker_map: {},
       notify: false,
+      audio_keep_days: 30,
       error: null,
       last_polled_at: '2026-11-01T10:00:00+00:00',
       ...changes,
@@ -130,6 +131,7 @@ export function transcribedDetail(id: number, changes: Partial<EpisodeDetail> = 
       language: 'en',
       word_count: 30,
       created_at: '2026-11-29T10:00:00+00:00',
+      duration_s: 4320,
       speakers: [
         { label: 'S0', name: 'Dana', guessed: false },
         { label: 'S1', name: 'Marcus', guessed: true },

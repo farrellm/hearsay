@@ -38,6 +38,8 @@ class FeedPatch(Body):
     diarize: bool | None = None
     notify: bool | None = None  # announce its new transcripts (Web Push)
     default_speed: float | None = Field(default=None, ge=MIN_SPEED, le=MAX_SPEED)
+    # Days a played episode's audio is kept; null keeps it forever (design.md §7.3).
+    audio_keep_days: int | None = Field(default=None, ge=1, le=3650)
     # The show's default names ("S0 is usually Dana"), guessed on its episodes; the whole map.
     speaker_map: dict[SpeakerLabel, SpeakerName] | None = Field(
         default=None, max_length=MAX_SPEAKERS

@@ -31,6 +31,7 @@ const IDLE: PlayerState = {
   playing: false,
   time: 0,
   duration: 0,
+  mediaDuration: null,
   speed: 1,
   sleep: null,
   error: null,
@@ -56,12 +57,14 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const lastSaved = useRef(0)
 
   const position = useCallback(() => pendingSeek.current ?? audioRef.current?.currentTime ?? 0, [])
-  const duration = useCallback(() => {
+  const mediaDuration = useCallback(() => {
     const d = audioRef.current?.duration
-    return d !== undefined && Number.isFinite(d) && d > 0
-      ? d
-      : (episodeRef.current?.duration_s ?? 0)
+    return d !== undefined && Number.isFinite(d) && d > 0 ? d : null
   }, [])
+  const duration = useCallback(
+    () => mediaDuration() ?? episodeRef.current?.duration_s ?? 0,
+    [mediaDuration],
+  )
 
   const save = useCallback(
     (extra: Omit<PlaybackUpdate, 'position_s'> = {}) => {
@@ -133,6 +136,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
           playing: false,
           time: from,
           duration: episode.duration_s ?? 0,
+          mediaDuration: null,
           speed,
           error: null,
         }))
@@ -194,9 +198,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         pendingSeek.current = null
       }
       audio.playbackRate = speedRef.current
-      setState((s) => ({ ...s, duration: duration() }))
+      setState((s) => ({ ...s, duration: duration(), mediaDuration: mediaDuration() }))
     },
-    onDurationChange: () => setState((s) => ({ ...s, duration: duration() })),
+    onDurationChange: () =>
+      setState((s) => ({ ...s, duration: duration(), mediaDuration: mediaDuration() })),
     onTimeUpdate: () => {
       const audio = audioRef.current
       if (!audio || pendingSeek.current !== null) return

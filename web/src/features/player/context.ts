@@ -13,6 +13,8 @@ export interface PlayerState {
   time: number
   /** Seconds; the feed's figure until the audio says. */
   duration: number
+  /** Seconds, as the audio itself says; null until its metadata arrives. */
+  mediaDuration: number | null
   speed: number
   sleep: Sleep | null
   error: string | null

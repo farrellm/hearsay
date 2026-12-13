@@ -25,6 +25,7 @@ from hearsay.gpu.session import SessionManager
 from hearsay.gpu.worker_client import WorkerClient
 from hearsay.media.download import AudioStore
 from hearsay.media.images import ImageCache
+from hearsay.media.retention import Retention
 from hearsay.push import Push, Sender
 from hearsay.search.embedder import Embedder, OnnxEmbedder
 from hearsay.search.index import Indexes
@@ -53,6 +54,7 @@ class Services:
     vectors: VectorIndex
     resolver: Resolver
     push: Push
+    retention: Retention
     # One runner per kind of mention; none when no extraction provider is configured.
     extracts: list[Extracts] = field(default_factory=list)
     # Run the poller, the stage runners and the GPU scheduler (tests drive them themselves).
@@ -72,6 +74,7 @@ class Services:
             self.indexes.run,
             *(e.run for e in self.extracts),
             self.resolver.run,
+            self.retention.run,
         ):
             self._tasks.append(asyncio.create_task(runner()))
 
@@ -209,6 +212,7 @@ def build_services(  # noqa: PLR0913 - tests replace the outside world, piece by
         vectors=VectorIndex(db, embedder.model),
         resolver=resolver,
         push=push,
+        retention=Retention(db, audio, changed),
         extracts=extracts,
         background=background,
     )

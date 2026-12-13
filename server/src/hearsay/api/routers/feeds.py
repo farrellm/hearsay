@@ -74,6 +74,8 @@ async def update_feed(feed_id: int, body: FeedPatch, svc: Svc) -> Mapping[str, A
     changed: list[int] = []
     with svc.db.transaction():
         svc.db.update_feed(feed_id, **body.model_dump(exclude_none=True, exclude={"speaker_map"}))
+        if "audio_keep_days" in body.model_fields_set:  # null is a value here: forever
+            svc.db.update_feed(feed_id, audio_keep_days=body.audio_keep_days)
         if body.speaker_map is not None:
             svc.db.update_feed(feed_id, speaker_map=json.dumps(body.speaker_map))
             changed = svc.db.guess_speakers(feed_id, feed["speaker_map"], body.speaker_map)

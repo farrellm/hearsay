@@ -66,6 +66,7 @@ class FeedUpdate(TypedDict, total=False):
     diarize: bool
     speaker_map: str  # JSON
     default_speed: float | None
+    audio_keep_days: int | None
     podcast_guid: str | None
     error: str | None
     notify: bool
@@ -289,6 +290,14 @@ class QueueItem(TypedDict):
     artwork: str | None
     position_s: float  # where playback is
     finished: bool
+
+
+class ExpiredAudio(TypedDict):
+    """A played episode's stored audio that its show keeps no longer (design.md §7.3)."""
+
+    id: int
+    audio_path: str
+    audio_sha256: str | None
 
 
 class WorkRow(TypedDict):

@@ -24,6 +24,7 @@ from hearsay.db.rows import (
     EpisodeRow,
     EpisodeSummary,
     EpisodeUpdate,
+    ExpiredAudio,
     FailingFeed,
     FeedRow,
     FeedSummary,
@@ -257,6 +258,27 @@ class Database:
         """Whether any episode's stored audio is the file at `path`."""
         row = self.conn.execute("SELECT 1 FROM episodes WHERE audio_path = ?", [path]).fetchone()
         return row is not None
+
+    def expired_audio(self, at: str) -> list[ExpiredAudio]:
+        """Stored audio of played episodes whose shows keep it for fewer days than have passed
+        since they were last played, by `at` (design.md §7.3). Unplayed episodes, shows that
+        keep audio forever, and episodes still on their way to a transcript are left out."""
+        rows = self.conn.execute(
+            """
+            SELECT e.id, e.audio_path, e.audio_sha256
+            FROM episodes e
+            JOIN feeds f ON f.id = e.feed_id
+            JOIN playback p ON p.episode_id = e.id
+            WHERE e.audio_path IS NOT NULL AND f.audio_keep_days IS NOT NULL AND p.finished
+                AND julianday(p.updated_at) <= julianday(?) - f.audio_keep_days
+                AND NOT EXISTS (
+                    SELECT 1 FROM tasks t WHERE t.episode_id = e.id AND t.status != 'done'
+                        AND t.stage IN ('download', 'prepare', 'transcribe'))
+            ORDER BY e.id
+            """,
+            [at],
+        )
+        return _rows(rows, ExpiredAudio)
 
     def episode_exists(self, id_: int) -> bool:
         return (

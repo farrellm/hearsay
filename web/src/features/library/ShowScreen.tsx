@@ -182,6 +182,9 @@ function StateMark({ episode }: { episode: EpisodeSummary }) {
   return <span className={`state-mark ${kind}`} role="img" aria-label={label} title={label} />
 }
 
+/** How long a played episode's audio is kept, unless a show keeps it forever (design.md §7.3). */
+const DEFAULT_KEEP_DAYS = 30
+
 function ShowSettings({
   feed,
   onClose,
@@ -210,6 +213,8 @@ function ShowSettings({
   const pending = update.isPending ? update.variables : undefined
   const policy = pending?.policy ?? feed.policy
   const diarize = pending?.diarize ?? feed.diarize
+  const keepDays =
+    pending && 'audio_keep_days' in pending ? pending.audio_keep_days : feed.audio_keep_days
 
   return (
     <Sheet title="Show settings" onClose={onClose}>
@@ -246,6 +251,28 @@ function ShowSettings({
         </label>
         <p className="row-note wrap">Turn this off for shows with one voice.</p>
         {diarize && <DefaultNames feed={feed} />}
+      </fieldset>
+      <fieldset>
+        <legend>Storage</legend>
+        <label className="choice">
+          <input
+            type="radio"
+            name="show-keep"
+            checked={keepDays !== null}
+            onChange={() => update.mutate({ audio_keep_days: DEFAULT_KEEP_DAYS })}
+          />
+          <span>Keep audio for {keepDays ?? DEFAULT_KEEP_DAYS} days after playing</span>
+        </label>
+        <label className="choice">
+          <input
+            type="radio"
+            name="show-keep"
+            checked={keepDays === null}
+            onChange={() => update.mutate({ audio_keep_days: null })}
+          />
+          <span>Keep audio forever</span>
+        </label>
+        <p className="row-note wrap">Keep forever if you want timestamps to stay exact.</p>
       </fieldset>
       <ShowNotifications feed={feed} />
       <div className="danger-zone">

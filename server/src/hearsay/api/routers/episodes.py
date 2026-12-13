@@ -15,7 +15,7 @@ from hearsay.api.schemas import Playback, Process, Queue, SpeakerNames
 from hearsay.db import ItemRow, QueueItem, SpeakerRow
 from hearsay.feeds.chapters import fetch_chapters
 from hearsay.services import Services
-from hearsay.tasks import INDEX, Priority
+from hearsay.tasks import DOWNLOAD, INDEX, Priority
 
 router = APIRouter(tags=["episodes"])
 
@@ -60,6 +60,9 @@ async def get_episode(episode_id: int, svc: Svc) -> dict[str, Any]:
             "language": transcript["language"],
             "word_count": transcript["word_count"],
             "created_at": transcript["created_at"],
+            # The length of the audio it was transcribed from: a streamed copy that differs
+            # from it may put the lines off (design.md §7.3).
+            "duration_s": transcript["duration_s"] or detail["duration_s"],
             "speakers": svc.db.speakers(transcript["id"]),
         },
         # A transcription in flight: uploading, queued on the worker, or running.
@@ -138,6 +141,27 @@ async def process(episode_id: int, svc: Svc, body: Process | None = None) -> Non
     """Queue the episode for transcription; with `now`, ahead of everything (Transcribe now)."""
     episode_or_404(svc, episode_id)
     svc.feeds.process(episode_id, now=body.now if body else False)
+
+
+@router.post("/episodes/{episode_id}/download", status_code=204)
+async def download(episode_id: int, svc: Svc) -> None:
+    """Download the episode's audio again (Re-download, design.md §7.3), ahead of everything:
+    its file was deleted, so it streams from the host, maybe with other ads in it. Nothing to
+    do while the file is stored."""
+    episode = svc.db.episode(episode_id)
+    if episode is None:
+        raise HTTPException(404, "Unknown episode")
+    if episode["audio_path"] and svc.audio.path(episode["audio_path"]).is_file():
+        return
+    with svc.db.transaction():
+        if svc.db.retry(episode_id, DOWNLOAD, Priority.NOW):  # it had failed for good
+            svc.db.update_episode(episode_id, error=None)
+        elif not svc.db.enqueue(episode_id, DOWNLOAD, Priority.NOW, again=True):
+            task = svc.db.open_task(episode_id, DOWNLOAD)
+            if task is not None:
+                svc.db.due_now(task["id"])  # don't wait out a retry's backoff
+    svc.downloads.wake()
+    svc.bus.publish({"type": "episode", "id": episode_id, "feed": episode["feed_id"]})
 
 
 # What iOS will play when the stored file's type wasn't recognized.

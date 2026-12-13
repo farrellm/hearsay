@@ -11,7 +11,7 @@ import { formatWhen } from '@/features/session/model'
 import { Transcript } from '@/features/transcript/Transcript'
 import { formatClock, formatDate, formatDuration, formatRough } from '@/lib/format'
 
-import { usePlayedChange, useQueueChange, useTranscribeNow } from './actions'
+import { usePlayedChange, useQueueChange, useRedownload, useTranscribeNow } from './actions'
 import { usePlayer } from './context'
 
 /**
@@ -130,6 +130,8 @@ function Episode({ episode, at }: { episode: EpisodeDetail; at: number | undefin
 
       <ShowNotes html={episode.description} />
 
+      {episode.transcript !== null && <OffsetNote episode={episode} />}
+
       {episode.transcript !== null ? (
         <Transcript
           episode={episode}
@@ -147,20 +149,75 @@ function Episode({ episode, at }: { episode: EpisodeDetail; at: number | undefin
 /** States of an episode whose transcript is in the search index. */
 const SEARCHABLE = new Set(['indexed', 'extracted'])
 
-/** The stage pills (docs/ui.md §4.1): what's done so far, or where the audio plays from. */
+/** Whether the episode's audio is being downloaded, or waits to be. */
+function downloading(episode: EpisodeDetail): 'running' | 'pending' | null {
+  if (episode.downloaded || episode.stage !== 'download') return null
+  return episode.task === 'running' || episode.task === 'pending' ? episode.task : null
+}
+
+/** The stage pills (docs/ui.md §4.1): what's done so far, and where the audio plays from (a
+ * played episode's audio may have been deleted since it was transcribed: design.md §7.3). */
 function Stage({ episode }: { episode: EpisodeDetail }) {
-  if (!episode.downloaded) {
-    if (episode.stage === 'download' && episode.task === 'running') return <>Downloading</>
-    if (episode.stage === 'download' && episode.task === 'pending') return <>Queued for download</>
-    return <>Plays from the show's site</>
-  }
+  const download = downloading(episode)
   return (
     <>
-      ✓ Downloaded
+      {episode.downloaded
+        ? '✓ Downloaded'
+        : download === 'running'
+          ? 'Downloading'
+          : download === 'pending'
+            ? 'Queued for download'
+            : "Plays from the show's site"}
       {episode.transcript !== null && <>{'\u2003'}✓ Transcribed</>}
       {SEARCHABLE.has(episode.state) && <>{'\u2003'}✓ Searchable</>}
       {episode.state === 'extracted' && <>{'\u2003'}✓ Scanned</>}
     </>
+  )
+}
+
+/** How far a copy's length may stray from the transcribed one's before lines may be off
+ * (design.md §7.3). */
+const OFFSET_TOLERANCE_S = 2
+
+/** "38 s", "2 min". */
+function formatGap(seconds: number): string {
+  return seconds < 90 ? `${Math.round(seconds)} s` : formatDuration(seconds)
+}
+
+/**
+ * The possibly-offset note (docs/ui.md §4.1): the copy playing isn't as long as the one that
+ * was transcribed (a stream with other ads in it), so the lines may be off. Informational,
+ * with Re-download while the audio isn't stored.
+ */
+function OffsetNote({ episode }: { episode: EpisodeDetail }) {
+  const player = usePlayer()
+  const redownload = useRedownload({ id: episode.id, feedId: episode.feed_id })
+  const transcribed = episode.transcript?.duration_s ?? 0
+  const playing = player.episode?.id === episode.id ? player.mediaDuration : null
+  if (playing === null || transcribed <= 0) return null
+  const gap = playing - transcribed
+  if (Math.abs(gap) <= OFFSET_TOLERANCE_S) return null
+  const download = downloading(episode)
+  return (
+    <p className="offset-note">
+      This copy is {formatGap(Math.abs(gap))} {gap > 0 ? 'longer' : 'shorter'} than the one that was
+      transcribed, so lines may be off.{' '}
+      {download !== null ? (
+        'Downloading the original.'
+      ) : episode.downloaded ? null : (
+        <button
+          type="button"
+          className="link"
+          disabled={redownload.isPending}
+          onClick={() => redownload.mutate()}
+        >
+          Download the original again
+        </button>
+      )}
+      {redownload.isError && (
+        <span role="alert"> Couldn't start the download: {redownload.error.message}</span>
+      )}
+    </p>
   )
 }
 
