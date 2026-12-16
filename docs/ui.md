@@ -136,6 +136,7 @@ label, button, toast and notification:
 | In the system (design.md) | In the interface |
 | --- | --- |
 | Feed | Show |
+| Folder show, scan | Folder, Rescan |
 | Episode states / stage pills | Downloaded, Transcribed, Searchable, Scanned |
 | Process now | Transcribe now |
 | GPU session | Transcription session (short: "session") |
@@ -272,6 +273,23 @@ in `--graphite`, never `--alert`.
 Errors say what to do: "That link isn't an RSS feed. Check that it ends in the feed, not the
 show's web page."
 
+**A folder on the server** (design.md §4.1). Under the link field, "Or add a folder on the
+server" opens a folder picker in the same sheet in place of step 1. It has a breadcrumb at the
+top, then the folders, each with how many audio files it holds ("Lectures · 24 files"). The
+first level is the roots from `hearsay.toml`, by their folder names. Tapping a folder opens
+it. **Use this folder** shows the artwork, title and file count, as a link does, and
+continues to steps 2–4. Step 2 starts at "All [24] files" rather than the newest 10.
+- With no roots configured, the picker says "No folders are shared yet. Add `[folders]
+  roots` to hearsay.toml on the server."
+- A folder with no audio files: "There are no audio files in Lectures."
+- A folder already added: "You already have Lectures," with a link to it.
+
+A folder show is a show like any other in the Library. Its page says "Folder · Lectures" where
+a feed's page has its link, Refresh reads **Rescan**, and its episodes are in name order
+unless you change that. An episode whose file is no longer in the folder, and whose copy has
+been deleted, says "This file is no longer in the folder" on the episode screen, in place of
+Play.
+
 ### 4.3 Search
 
 ```
@@ -407,8 +425,10 @@ Reached from a show's page. One screen, grouped:
   at least three, saved when you leave a field. They're guessed on the show's episodes,
   transcribed ones too, wherever you haven't named that speaker.
 - **Playback:** default speed.
+- **Episodes:** in order by date (newest first) or by name (the files' track numbers and
+  names, first to last). Feeds start on date, folder shows on name.
 - **Storage:** keep audio for 30 days after playing, or forever, with "Keep forever if you want
-  timestamps to stay exact."
+  timestamps to stay exact." For a folder show: "After that it plays from the folder."
 - **Notifications:** "Tell me when new episodes are transcribed" (off by default).
 - **Unsubscribe**, in `--alert`, with a choice to keep or delete the transcripts.
 

@@ -217,10 +217,11 @@ discovered ─▶ downloaded ─▶ prepared ─▶ transcribed ─▶ indexed �
 ```
 
 1. **Discover** (server). The poller fetches each feed on its interval (§4) and upserts
-   episodes keyed by `guid`, or by the enclosure URL when there's no guid.
+   episodes keyed by `guid`, or by the enclosure URL when there's no guid. A folder show is
+   scanned instead (§4.1).
 2. **Download** (server). Fetch the enclosure with redirects and resume, then store it
    content-addressed (§7.1). Record the final URL, size, sha256, and duration from `ffprobe`.
-   Downloads run 2 at a time.
+   Downloads run 2 at a time. A folder show's file is copied in instead (§4.1).
 3. **Prepare** (server, ffmpeg). Transcode to 16 kHz mono Opus at 32 kb/s for the GPU. One
    hour is about 14 MB, compared with 50–100 MB for the original MP3, which matters on a home
    uplink. The original file is kept for playback.
@@ -265,6 +266,49 @@ ASR for feeds whose transcripts are known to be good (an open question, §14). F
   episode isn't re-downloaded unless you ask. A sha256 that changes again and again is
   logged as dynamic ad insertion.
 - Feed artwork and episode images are cached locally (resized to 512 px and 128 px).
+
+### 4.1 Folder shows
+
+A show can also be a folder of audio files on the home box (lectures, audiobook parts,
+recordings): a feed with `source = 'folder'`. Only discovering and downloading differ. From
+Downloaded on, the episode goes through the same pipeline, player and retention as any other.
+
+- **Where.** Only folders under the `[folders] roots` in `hearsay.toml` can be added. Every
+  path is resolved (symlinks included) and must stay under a root, both when it's added and
+  at every scan. The phone browses the roots through `GET /api/folders`. It never types a path.
+- **Identity.** `feeds.url` is the folder's `file://` URL, so `UNIQUE` still stops subscribing to
+  the same folder twice. An episode's `guid` is its path relative to the folder (subfolders
+  are walked), and its `enclosure_url` is the file's `file://` URL. Renaming a file makes a
+  new episode.
+- **Scanning** (`feeds/folder.py`) replaces the fetch. The poller scans a folder show every
+  15 min, and Refresh (Rescan) scans it now. A fingerprint of every file's (path, size, mtime)
+  is stored in `etag`, and an unchanged fingerprint counts as a 304. Files with an audio
+  extension (mp3, m4a, m4b, aac, ogg, opus, flac, wav) are probed with `ffprobe` only when
+  new or changed. Files modified in the last `scan_settle_s` (60 s) are skipped, since they may
+  still be copying.
+- **Metadata** comes from the tags. Title: the title tag, else the file name. Published: the
+  date tag, else the file's mtime. Description: the comment tag. Chapters:
+  `ffprobe -show_chapters` (m4b, mp3 `CHAP`). The show's title is the album tag, else the
+  folder's name, and its author is the artist tag. Artwork is `cover.*` or `folder.*` in the
+  folder, else the first file's embedded picture.
+- **Order.** A folder is usually a series to be heard in order. `feeds.episode_order` is `name`
+  for folder shows and `date` for feeds. Name order sorts by `episodes.sort_key`: disc and
+  track tags, then a natural sort of the relative path.
+- **New episodes.** The policy and backfill work as for feeds. Backfill defaults to every file,
+  since a folder has no back catalog to be wary of. A file is new by when it first appeared in
+  a scan, not by its date tag, so an old recording dropped in later is still queued.
+- **Download** copies the file into the content-addressed store (reflinked where the
+  filesystem can) and hashes it as it goes. A copy, not a hardlink or the file in place, so
+  the transcript still matches the exact bytes played even if the file's tags are later
+  edited in place. A file that has gone from the folder fails the download for good: "The file
+  is no longer in the folder."
+- **Changes.** A file whose size or mtime changed is probed again. A changed sha256 is noted as
+  for feeds, and the episode isn't copied again unless you ask (Re-download).
+- **Playback without the copy.** Retention may delete the store's copy as usual. The audio
+  route then serves the folder's file directly when its size and mtime still match what was
+  copied (a browser can't follow a redirect to `file://`). Otherwise the episode can't be
+  played until a Re-download copies it again.
+- Folder shows aren't included in OPML export.
 
 ## 5. GPU work (colabkit)
 
@@ -576,10 +620,12 @@ data/
 
 - **`feeds`**: id, url, title, author, image, etag, last_modified, last_polled_at,
   poll_interval, policy (`auto`/`manual`), backfill_n, diarize, speaker_map (JSON),
-  trust_feed_transcript, error, created_at.
+  trust_feed_transcript, error, created_at. Folder shows (§4.1, M6.5): source (`rss` or
+  `folder`), episode_order (`date` or `name`).
 - **`episodes`**: id, feed_id, guid, title, description (sanitized HTML), published_at,
   enclosure_url, enclosure_type, duration_s, audio_sha256, audio_path, chapters (JSON),
-  feed_transcript_url, image, state (the furthest finished stage), error.
+  feed_transcript_url, image, state (the furthest finished stage), error. Folder shows:
+  sort_key (for name order).
 - **`tasks`**: id, episode_id, stage (`download`, `prepare`, `transcribe`, `index`,
   `extract:<kind>`), status (`pending`, `running`, `done`, `error`), priority, attempts,
   last_error, input_ref, session_id?, created_at, updated_at. `input_ref` names the exact
@@ -757,9 +803,10 @@ GPU's measured unit rate).
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| GET/POST | `/api/feeds` | List; add `{url}` |
+| GET/POST | `/api/feeds` | List; add `{url}` or `{folder}` (a path under a root, §4.1); `POST /api/feeds/preview` takes either too |
+| GET | `/api/folders?path=` | The folder roots, or a folder's subfolders with their audio file counts, for the folder picker |
 | POST | `/api/feeds/import-opml` | Upload OPML; `GET /api/feeds/export-opml` |
-| GET/PATCH/DELETE | `/api/feeds/{id}` | Detail and episodes; edit the policy, diarization, notifications (`notify`), retention (`audio_keep_days`, `null` for forever) and default speaker names (`speaker_map`, the whole map); unsubscribe (keeps or purges data) |
+| GET/PATCH/DELETE | `/api/feeds/{id}` | Detail and episodes; edit the policy, diarization, notifications (`notify`), retention (`audio_keep_days`, `null` for forever), episode order (`episode_order`) and default speaker names (`speaker_map`, the whole map); unsubscribe (keeps or purges data) |
 | POST | `/api/feeds/{id}/refresh` | Poll now |
 | GET | `/api/episodes` | Filtered list: feed, state, unplayed, has-transcript |
 | GET | `/api/episodes/{id}` | Metadata, playback, stage states, speakers, summary, ads, chapters (the feed's, else the summary's) |
@@ -813,7 +860,8 @@ The visual design, screen layouts and interaction details are in [ui.md](ui.md).
 - A systemd user unit `deploy/hearsay.service`, with the same pattern as Degas:
   `Restart=always`, `tailscale serve` in `ExecStartPost`, and linger enabled.
 - Config lives in `hearsay.toml`: data dir, `colab` binary and auth mode, SSH key path, HF
-  token, Anthropic API key (optional), VAPID keys, budget, and scheduler thresholds.
+  token, Anthropic API key (optional), VAPID keys, budget, scheduler thresholds, and the
+  folder roots that folder shows may come from (`[folders] roots`, `scan_settle_s`; §4.1).
 - Host dependencies: `ffmpeg`/`ffprobe`, OpenSSH, the `colab` CLI (`uv tool install
   google-colab-cli`), and the embedding model's ONNX weights (downloaded into the Hugging
   Face cache at first use, about 130 MB).
@@ -979,6 +1027,18 @@ own.
   `is_current` switch, swapping the index, re-extraction with hidden flags and entity links
   carried over, carrying speaker names over, and a backfill planner with GPU-time and
   compute-unit estimates.
+- **M6.5 Folder shows** (§4.1). `[folders] roots` in the config, the migration (`feeds.source`,
+  `feeds.episode_order`, `episodes.sort_key`), `feeds/folder.py` (path checks, scan,
+  fingerprint, tags and chapters from `ffprobe`, artwork from the folder or the first file),
+  the download stage copying a `file://` enclosure, the audio route serving the folder's file
+  once the copy is gone, `GET /api/folders` and `{folder}` in preview and subscribe, name order
+  for a show's episodes, and on the phone the folder picker in Add a show, Rescan, and the
+  episode order setting. Tests use small tagged files made with `ffmpeg -f lavfi`, and cover
+  path escapes (`..`, symlinks), files still being copied, an unchanged fingerprint, changed
+  and deleted files, and name order.
+  *Done when:* a folder of about 10 lecture MP3s on the box, added from the phone, is listed
+  in name order with its cover, transcribes, and plays. A file added later is listed after a
+  Rescan and queued. With the store's copy deleted, the episode still plays from the folder.
 
 ### Phase 7: Offline (optional)
 
@@ -1017,3 +1077,6 @@ own.
 - Cross-episode entity pages for people ("every episode where X is a guest").
 - Clip export: a time range as an audio snippet plus its transcript text, for sharing.
 - Smart Up Next from your listening history plus extracted topics.
+- Uploading audio from the phone (the Files app) into a folder show, which needs a size limit
+  and a folder of Hearsay's own to put the files in. Spotting renamed files in a folder show
+  (a path gone and a new one with the same sha256) so they keep their episode.
