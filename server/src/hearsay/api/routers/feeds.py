@@ -24,11 +24,17 @@ async def list_feeds(svc: Svc) -> list[FeedSummary]:
 
 @router.post("/preview")
 async def preview(body: FeedLink, svc: Svc) -> dict[str, Any]:
+    if body.folder is not None:
+        return asdict(await svc.feeds.preview_folder(body.folder))
+    assert body.url is not None
     return asdict(await svc.feeds.preview(body.url))
 
 
 @router.post("", status_code=201)
 async def subscribe(body: Subscribe, svc: Svc) -> Mapping[str, Any]:
+    if body.folder is not None:
+        return await svc.feeds.subscribe_folder(body.folder, body.policy, body.backfill_n)
+    assert body.url is not None
     return await svc.feeds.subscribe(body.url, body.policy, body.backfill_n)
 
 

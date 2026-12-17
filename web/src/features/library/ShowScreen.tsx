@@ -14,7 +14,7 @@ import { formatDate, formatDuration } from '@/lib/format'
 
 import { ShowNotifications } from './Notifications'
 
-/** A show's page: its episodes, newest first (docs/ui.md §4.2). */
+/** A show's page: its episodes, newest first or by name (docs/ui.md §4.2). */
 export function ShowScreen({
   id,
   onGone,
@@ -43,6 +43,7 @@ export function ShowScreen({
         <div>
           <h2>{feed.title ?? feed.url}</h2>
           {feed.author && <p className="row-note">{feed.author}</p>}
+          {feed.source === 'folder' && <p className="row-note">Folder · {folderName(feed.url)}</p>}
           <p className="row-note">
             {feed.policy === 'auto'
               ? 'New episodes are transcribed automatically'
@@ -57,7 +58,13 @@ export function ShowScreen({
           disabled={refresh.isPending}
           onClick={() => refresh.mutate()}
         >
-          {refresh.isPending ? 'Checking…' : 'Check for episodes'}
+          {feed.source === 'folder'
+            ? refresh.isPending
+              ? 'Scanning…'
+              : 'Rescan'
+            : refresh.isPending
+              ? 'Checking…'
+              : 'Check for episodes'}
         </button>
         <button type="button" className="btn" onClick={() => setSettings(true)}>
           Show settings
@@ -69,7 +76,11 @@ export function ShowScreen({
         </p>
       )}
       {episodes.length === 0 ? (
-        <p className="hint">This show has no episodes yet.</p>
+        <p className="hint">
+          {feed.source === 'folder'
+            ? 'There are no audio files in this folder yet.'
+            : 'This show has no episodes yet.'}
+        </p>
       ) : (
         <ul className="rows">
           {episodes.map((e) => (
@@ -182,6 +193,12 @@ function StateMark({ episode }: { episode: EpisodeSummary }) {
   return <span className={`state-mark ${kind}`} role="img" aria-label={label} title={label} />
 }
 
+/** A folder show's folder, by its name: the last part of its `file://` URL. */
+function folderName(url: string): string {
+  const parts = decodeURIComponent(new URL(url).pathname).split('/').filter(Boolean)
+  return parts.at(-1) ?? '/'
+}
+
 /** How long a played episode's audio is kept, unless a show keeps it forever (design.md §7.3). */
 const DEFAULT_KEEP_DAYS = 30
 
@@ -215,6 +232,7 @@ function ShowSettings({
   const diarize = pending?.diarize ?? feed.diarize
   const keepDays =
     pending && 'audio_keep_days' in pending ? pending.audio_keep_days : feed.audio_keep_days
+  const order = pending?.episode_order ?? feed.episode_order
 
   return (
     <Sheet title="Show settings" onClose={onClose}>
@@ -253,6 +271,27 @@ function ShowSettings({
         {diarize && <DefaultNames feed={feed} />}
       </fieldset>
       <fieldset>
+        <legend>Episodes</legend>
+        <label className="choice">
+          <input
+            type="radio"
+            name="show-order"
+            checked={order === 'date'}
+            onChange={() => update.mutate({ episode_order: 'date' })}
+          />
+          <span>By date, newest first</span>
+        </label>
+        <label className="choice">
+          <input
+            type="radio"
+            name="show-order"
+            checked={order === 'name'}
+            onChange={() => update.mutate({ episode_order: 'name' })}
+          />
+          <span>By name, first to last</span>
+        </label>
+      </fieldset>
+      <fieldset>
         <legend>Storage</legend>
         <label className="choice">
           <input
@@ -272,7 +311,11 @@ function ShowSettings({
           />
           <span>Keep audio forever</span>
         </label>
-        <p className="row-note wrap">Keep forever if you want timestamps to stay exact.</p>
+        <p className="row-note wrap">
+          {feed.source === 'folder'
+            ? 'After that it plays from the folder.'
+            : 'Keep forever if you want timestamps to stay exact.'}
+        </p>
       </fieldset>
       <ShowNotifications feed={feed} />
       <div className="danger-zone">

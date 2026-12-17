@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from typing import Any, Literal, TypedDict
 
 Policy = Literal["auto", "manual"]
+Source = Literal["rss", "folder"]  # a feed, or a folder of audio files (design.md §4.1)
+EpisodeOrder = Literal["date", "name"]
 TaskStatus = Literal["pending", "running", "done", "error"]
 SessionState = Literal["starting", "ready", "stopping", "ended"]
 
@@ -47,6 +49,8 @@ class FeedRow(TypedDict):
     notify: bool  # announce its new transcripts (Web Push)
     failing_since: str | None  # when the polls now failing began
     failure_announced: bool
+    source: Source
+    episode_order: EpisodeOrder
 
 
 class FeedUpdate(TypedDict, total=False):
@@ -72,6 +76,8 @@ class FeedUpdate(TypedDict, total=False):
     notify: bool
     failing_since: str | None
     failure_announced: bool
+    source: Source
+    episode_order: EpisodeOrder
 
 
 class FeedSummary(TypedDict):
@@ -83,6 +89,7 @@ class FeedSummary(TypedDict):
     author: str | None
     artwork: str | None  # cached image hash
     policy: Policy
+    source: Source
     error: str | None
     episode_count: int
     unplayed: int
@@ -126,6 +133,8 @@ class EpisodeRow(TypedDict):
     audio_changes: int
     state: str
     error: str | None
+    source: Source  # its show's
+    copied_stat: str | None  # a folder show's file as copied: "<size>:<mtime_ns>"
 
 
 class EpisodeUpdate(TypedDict, total=False):
@@ -138,6 +147,9 @@ class EpisodeUpdate(TypedDict, total=False):
     audio_changes: int
     state: str
     error: str | None
+    sort_key: str | None
+    file_stat: str | None
+    copied_stat: str | None
 
 
 class EpisodeSummary(TypedDict):
@@ -271,6 +283,9 @@ class EpisodeDetail(TypedDict):
     last_error: str | None
     retry_at: str | None
     downloaded: bool  # the audio is stored here, not streamed from the show's host
+    source: Source  # its show's: a folder show's episode plays from the folder instead
+    enclosure_url: str
+    copied_stat: str | None
     chapters_url: str | None
     chapters: str | None  # JSON [{start, title}]; None: not fetched yet
     default_speed: float | None  # the show's

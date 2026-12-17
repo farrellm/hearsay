@@ -63,7 +63,11 @@ function Episode({ episode, at }: { episode: EpisodeDetail; at: number | undefin
       {episode.transcript !== null && <LaterStageError episode={episode} />}
 
       <div className="show-actions">
-        {current ? null : at !== undefined ? (
+        {current ? null : episode.file_gone ? (
+          <p className="row-note alert wrap" role="alert">
+            This file is no longer in the folder.
+          </p>
+        ) : at !== undefined ? (
           <button
             type="button"
             className="btn primary"
@@ -167,7 +171,9 @@ function Stage({ episode }: { episode: EpisodeDetail }) {
           ? 'Downloading'
           : download === 'pending'
             ? 'Queued for download'
-            : "Plays from the show's site"}
+            : episode.source === 'folder'
+              ? 'Plays from the folder'
+              : "Plays from the show's site"}
       {episode.transcript !== null && <>{'\u2003'}✓ Transcribed</>}
       {SEARCHABLE.has(episode.state) && <>{'\u2003'}✓ Searchable</>}
       {episode.state === 'extracted' && <>{'\u2003'}✓ Scanned</>}

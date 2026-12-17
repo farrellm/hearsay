@@ -86,6 +86,68 @@ async def probe_audio(path: Path) -> AudioInfo:
     )
 
 
+@dataclass
+class Tagged(AudioInfo):
+    """A file's audio, and what its tags say about it (design.md §4.1)."""
+
+    tags: dict[str, str]  # keys lower-cased: "title", "album", "artist", "date", "track", …
+    chapters: list[tuple[float, str]]  # (start, title), by start
+
+
+async def probe_tagged(path: Path) -> Tagged:
+    """`probe_audio`, with the file's tags and chapters. Raises MediaError if it isn't audio."""
+    try:
+        out = await _run(
+            "ffprobe", "-v", "error", "-show_format", "-show_streams", "-show_chapters",
+            "-of", "json", str(path),
+        )  # fmt: skip
+    except _ExitError:
+        raise MediaError(NOT_AUDIO) from None
+    info = json.loads(out)
+    audio = [s for s in info.get("streams") or [] if s.get("codec_type") == "audio"]
+    fmt = info.get("format") or {}
+    try:
+        duration = float(fmt.get("duration") or 0)
+    except ValueError:
+        duration = 0
+    if not audio or duration <= 0:
+        raise MediaError(NOT_AUDIO)
+    tags: dict[str, str] = {}
+    # A stream's tags (Ogg keeps them there) under the container's.
+    for source in (audio[0].get("tags") or {}, fmt.get("tags") or {}):
+        for k, v in source.items():
+            if isinstance(v, str) and v.strip():
+                tags[str(k).lower()] = v.strip()
+    chapters = []
+    for c in info.get("chapters") or []:
+        try:
+            start = float(c.get("start_time"))
+        except (TypeError, ValueError):
+            continue
+        title = (c.get("tags") or {}).get("title")
+        chapters.append((max(start, 0.0), title.strip() if isinstance(title, str) else ""))
+    chapters.sort(key=lambda c: c[0])
+    return Tagged(
+        duration_s=round(duration, 3),
+        format=str(fmt.get("format_name", "")),
+        codec=str(audio[0].get("codec_name", "")),
+        tags=tags,
+        chapters=chapters,
+    )
+
+
+async def cover_art(path: Path) -> bytes | None:
+    """The picture embedded in an audio file, as PNG; None when it has none."""
+    try:
+        data = await _run(
+            "ffmpeg", "-v", "error", "-nostdin", "-i", str(path), "-map", "0:v:0", "-an",
+            "-frames:v", "1", "-c:v", "png", "-f", "image2pipe", "-",
+        )  # fmt: skip
+    except _ExitError:
+        return None
+    return data or None
+
+
 # What the GPU gets (design.md §3 step 3): 16 kHz mono Opus at 32 kb/s, about 14 MB an hour.
 # ffmpeg's decode accounts for MP3 encoder delay and Opus pre-skip, so the prepared file keeps
 # the original's timeline (spikes.md §M0.3: under 0.1 ms over 3.7 h).

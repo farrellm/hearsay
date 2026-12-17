@@ -60,6 +60,11 @@ export type Stage =
   | 'extract:ad_segment'
   | 'extract:summary'
 
+/** Where a show's episodes come from: a feed, or a folder on the server (design.md §4.1). */
+type Source = 'rss' | 'folder'
+/** How a show lists its episodes: newest first, or by name, first to last. */
+type EpisodeOrder = 'date' | 'name'
+
 /** A show in the Library list. */
 export interface FeedSummary {
   id: number
@@ -68,6 +73,7 @@ export interface FeedSummary {
   author: string | null
   artwork: string | null
   policy: Policy
+  source: Source
   error: string | null
   episode_count: number
   unplayed: number
@@ -92,6 +98,8 @@ export interface Feed {
   notify: boolean
   /** Days a played episode's audio is kept; null: forever (design.md §7.3). */
   audio_keep_days: number | null
+  source: Source
+  episode_order: EpisodeOrder
   error: string | null
   last_polled_at: string | null
 }
@@ -105,6 +113,7 @@ export interface FeedChange {
   speaker_map?: Record<string, string>
   /** null keeps audio forever. */
   audio_keep_days?: number | null
+  episode_order?: EpisodeOrder
 }
 
 export interface EpisodeSummary {
@@ -173,8 +182,13 @@ export interface EpisodeDetail {
   last_error: string | null
   /** …and when it runs again (null once that's past). */
   retry_at: string | null
-  /** Stored on the server; otherwise it streams from the show's host. */
+  /** Stored on the server; otherwise it streams from the show's host (or plays from the
+   * folder, for a folder show). */
   downloaded: boolean
+  source: Source
+  /** A folder show's episode that isn't stored, whose file has gone from the folder (or
+   * changed since it was transcribed): it can't be played. */
+  file_gone: boolean
   /** The feed's chapters; else, when it gives none, those found in the transcript. */
   chapters: Chapter[]
   /** The chapters were found in the transcript, not given by the feed. */
@@ -517,13 +531,37 @@ export interface FeedPreview {
   author: string | null
   image: string | null
   feed_id: number | null
+  /** In the order a backfill takes them: newest first, or a folder's by name. */
   durations: (number | null)[]
+  /** A folder show's folder, as the server resolved it. */
+  folder: string | null
 }
 
-export interface Subscribe {
-  url: string
+/** A feed's link, or a folder on the server. */
+export type Subscribe = ({ url: string } | { folder: string }) & {
   policy: Policy
   backfill_n: number
+}
+
+/** A folder in the folder picker. */
+interface FolderEntry {
+  name: string
+  path: string
+}
+
+interface Subfolder extends FolderEntry {
+  /** Audio files in it and its subfolders. */
+  files: number
+}
+
+/** The folder picker's view of a folder; with no `path`, the shared roots. */
+export interface FolderBrowse {
+  path: string | null
+  name: string | null
+  /** The way down from its root, the root first. */
+  parents: FolderEntry[]
+  folders: Subfolder[]
+  files: number
 }
 
 export interface Imported {
@@ -599,6 +637,12 @@ export const api = {
   feeds: () => request<FeedSummary[]>('GET', '/feeds'),
   feed: (id: number) => request<FeedDetail>('GET', `/feeds/${id}`),
   previewFeed: (url: string) => request<FeedPreview>('POST', '/feeds/preview', { url }),
+  previewFolder: (folder: string) => request<FeedPreview>('POST', '/feeds/preview', { folder }),
+  folders: (path: string | null) =>
+    request<FolderBrowse>(
+      'GET',
+      path === null ? '/folders' : `/folders?${new URLSearchParams({ path }).toString()}`,
+    ),
   subscribe: (body: Subscribe) => request<Feed>('POST', '/feeds', body),
   updateFeed: (id: number, body: FeedChange) => request<Feed>('PATCH', `/feeds/${id}`, body),
   unsubscribe: (id: number) => request<undefined>('DELETE', `/feeds/${id}`),

@@ -31,8 +31,9 @@ export function serverEvents() {
   }
 }
 
-/** A route's answer: a JSON body, or a whole Response (an error, a 204). */
-export type Handler = (init?: RequestInit) => unknown
+/** A route's answer: a JSON body, or a whole Response (an error, a 204). It's given the
+ * request, and its URL (for the query string). */
+export type Handler = (init?: RequestInit, url?: URL) => unknown
 
 /** Stand in for the server: `METHOD /path` → handler. Unknown routes are 404s. */
 export function mockApi(overrides: Record<string, Handler> = {}) {
@@ -49,7 +50,7 @@ export function mockApi(overrides: Record<string, Handler> = {}) {
     const key = `${init?.method ?? 'GET'} ${decodeURIComponent(url.pathname)}`
     const handler = routes[key]
     if (!handler) return Promise.resolve(new Response(null, { status: 404 }))
-    const answer = handler(init)
+    const answer = handler(init, url)
     return Promise.resolve(answer instanceof Response ? answer : Response.json(answer))
   })
   vi.stubGlobal('fetch', fetchMock)

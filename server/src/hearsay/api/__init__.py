@@ -7,6 +7,7 @@ from hearsay.api.routers import (
     entities,
     episodes,
     feeds,
+    folders,
     images,
     push,
     search,
@@ -15,7 +16,7 @@ from hearsay.api.routers import (
 )
 
 router = APIRouter(prefix="/api")
-for _module in (system, feeds, episodes, images, session, search, entities, push):
+for _module in (system, feeds, folders, episodes, images, session, search, entities, push):
     router.include_router(_module.router)
 
 __all__ = ["register_error_handlers", "router"]

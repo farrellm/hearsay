@@ -60,6 +60,13 @@ class PushConfig(Section):
     key_file: Path | None = None  # default: <data_dir>/vapid_private.pem (generated)
 
 
+class FoldersConfig(Section):
+    """Folders of audio files on this machine that can be added as shows (design.md §4.1)."""
+
+    roots: list[Path] = []  # only folders inside these can be added; none: the feature is off
+    scan_settle_s: float = Field(default=60, ge=0)  # files changed this recently may be copying
+
+
 class Config(Section):
     data_dir: Path = Path("data")
     host: str = "127.0.0.1"
@@ -71,6 +78,7 @@ class Config(Section):
     huggingface: HuggingFaceConfig = HuggingFaceConfig()
     anthropic: AnthropicConfig = AnthropicConfig()
     push: PushConfig = PushConfig()
+    folders: FoldersConfig = FoldersConfig()
 
     @property
     def db_path(self) -> Path:
@@ -121,6 +129,9 @@ def load_config(path: Path | None = None) -> Config:
                 update={"api_key_file": resolve(config.anthropic.api_key_file)}
             ),
             "push": config.push.model_copy(update={"key_file": resolve(config.push.key_file)}),
+            "folders": config.folders.model_copy(
+                update={"roots": [resolve_set(r) for r in config.folders.roots]}
+            ),
         }
     )
 

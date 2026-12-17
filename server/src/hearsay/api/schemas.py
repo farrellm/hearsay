@@ -3,9 +3,16 @@
 import datetime as dt
 from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
-from hearsay.db import Policy, SearchFilters
+from hearsay.db import EpisodeOrder, Policy, SearchFilters
 from hearsay.search.results import Mode, Search
 
 
@@ -14,7 +21,17 @@ class Body(BaseModel):
 
 
 class FeedLink(Body):
-    url: str = Field(min_length=1, max_length=2048)
+    """A feed's link, or a folder on the server to add as a show (design.md §4.1)."""
+
+    url: str | None = Field(default=None, min_length=1, max_length=2048)
+    folder: str | None = Field(default=None, min_length=1, max_length=4096)
+
+    @model_validator(mode="after")
+    def _one(self) -> "FeedLink":
+        if (self.url is None) == (self.folder is None):
+            msg = "give either url or folder"
+            raise ValueError(msg)
+        return self
 
 
 class Subscribe(FeedLink):
@@ -40,6 +57,7 @@ class FeedPatch(Body):
     default_speed: float | None = Field(default=None, ge=MIN_SPEED, le=MAX_SPEED)
     # Days a played episode's audio is kept; null keeps it forever (design.md §7.3).
     audio_keep_days: int | None = Field(default=None, ge=1, le=3650)
+    episode_order: EpisodeOrder | None = None  # newest first, or by name
     # The show's default names ("S0 is usually Dana"), guessed on its episodes; the whole map.
     speaker_map: dict[SpeakerLabel, SpeakerName] | None = Field(
         default=None, max_length=MAX_SPEAKERS

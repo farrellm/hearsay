@@ -26,6 +26,9 @@ export const queries = {
   mentions: (id: number) =>
     queryOptions({ queryKey: ['episodes', id, 'mentions'], queryFn: () => api.mentions(id) }),
   queue: () => queryOptions({ queryKey: ['queue'], queryFn: api.queue }),
+  /** The folder picker: the shared roots (null), or a folder inside one. */
+  folders: (path: string | null) =>
+    queryOptions({ queryKey: ['folders', path], queryFn: () => api.folders(path) }),
   /** The GPU chip and the Session sheet; `session` events replace it as it changes. */
   session: () => queryOptions({ queryKey: ['session'], queryFn: api.session }),
   settings: () => queryOptions({ queryKey: ['settings'], queryFn: api.settings }),

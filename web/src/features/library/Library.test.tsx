@@ -15,6 +15,7 @@ const PREVIEW: FeedPreview = {
   feed_id: null,
   // 12 episodes of an hour each, but one doesn't say how long it is.
   durations: [...Array.from({ length: 11 }, () => 3600), null],
+  folder: null,
 }
 
 describe('Library', () => {

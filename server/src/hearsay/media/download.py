@@ -6,12 +6,15 @@ the server stopping), the next attempt asks for the rest with `Range`, and with 
 when the host gave a validator, so the bytes are only joined when they are the same file.
 Hosts that insert ads dynamically serve different bytes per request; a resumed download is
 checked against the length the first response announced, and starts over on any mismatch.
+A folder show's file is copied in instead (§4.1).
 """
 
 import asyncio
+import fcntl
 import hashlib
 import json
 import re
+import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -100,6 +103,35 @@ class AudioStore:
 
     def remove(self, relative: str) -> None:
         (self.data_dir / relative).unlink(missing_ok=True)
+
+
+# Linux's FICLONE ioctl: a copy-on-write clone, on filesystems that can (btrfs, XFS).
+FICLONE = 0x40049409
+
+
+def copy_local(source: Path, part: Path) -> tuple[Fetched, str]:
+    """Copy a folder show's file into `part` (design.md §4.1), cloned where the filesystem can,
+    and hash it. Returns what was copied and the file's `<size>:<mtime_ns>` before the copy.
+    A file that changes while it's copied is tried again later."""
+    try:
+        before = source.stat()
+        with source.open("rb") as src, part.open("wb") as dst:
+            try:
+                fcntl.ioctl(dst.fileno(), FICLONE, src.fileno())
+            except OSError:
+                shutil.copyfileobj(src, dst, 1 << 20)
+        after = source.stat()
+    except FileNotFoundError:
+        part.unlink(missing_ok=True)
+        raise DownloadError("The file is no longer in the folder.", permanent=True) from None
+    except OSError as e:
+        part.unlink(missing_ok=True)
+        raise DownloadError(f"Couldn't read the file: {e.strerror or e}") from None
+    if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
+        part.unlink(missing_ok=True)
+        raise DownloadError("The file changed while it was being copied.")
+    stat = f"{before.st_size}:{before.st_mtime_ns}"
+    return Fetched(_hash_file(part), before.st_size, source.as_uri()), stat
 
 
 async def fetch_audio(

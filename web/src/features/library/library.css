@@ -159,6 +159,23 @@ legend {
   padding-top: 20px;
 }
 
+/* The folder picker: where you are, then the folders inside. */
+.folder-picker {
+  gap: 12px;
+}
+
+.folder-crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  color: var(--graphite);
+}
+
+.folder-crumbs [aria-current='page'] {
+  color: var(--ink);
+  font-weight: 700;
+}
+
 .add-show-heading h3 {
   font-family: var(--serif);
   font-size: var(--t-xl);

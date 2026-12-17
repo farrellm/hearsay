@@ -17,6 +17,7 @@ from hearsay.extract.provider import Provider
 from hearsay.extract.resolve import Resolver
 from hearsay.extract.stage import Extracts
 from hearsay.feeds.fetch import http_client
+from hearsay.feeds.folder import Folders
 from hearsay.feeds.service import Feeds
 from hearsay.gpu.budget import Budget
 from hearsay.gpu.cli import Colab, ColabCli
@@ -151,7 +152,8 @@ def build_services(  # noqa: PLR0913 - tests replace the outside world, piece by
         bus.publish({"type": "feeds"})
         queued()
 
-    downloads = Downloads(db, http, audio, queued, changed)
+    folders = Folders(config.folders.roots, config.folders.scan_settle_s)
+    downloads = Downloads(db, http, audio, queued, changed, folders=folders)
     prepares = Prepares(db, audio, queued, changed)
     transcriber = Transcriber(
         config,
@@ -199,7 +201,7 @@ def build_services(  # noqa: PLR0913 - tests replace the outside world, piece by
         bus=bus,
         http=http,
         images=images,
-        feeds=Feeds(db, http, images, queued=polled, polled=push.check_feeds),
+        feeds=Feeds(db, http, images, folders=folders, queued=polled, polled=push.check_feeds),
         audio=audio,
         downloads=downloads,
         prepares=prepares,

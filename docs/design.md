@@ -125,7 +125,14 @@ transcribed from. The episode then streams from its enclosure URL; when the stre
 differs from the transcribed audio's by more than 2 s, the episode screen says so, with
 "Download the original again" (Re-download, at Transcribe now's priority, with no new
 transcription). Show settings have the Storage choice. It is tested against the fake host,
-and the migration needs none (`feeds.audio_keep_days` was in the first schema).
+and the migration needs none (`feeds.audio_keep_days` was in the first schema). M6.5 (folder
+shows) is built, ahead of M6.4: a folder under `[folders] roots` is picked in Add a show,
+scanned every 15 min (or on Rescan) by a fingerprint of its files, probed only where a file is
+new or changed, listed by name with its tags, chapters and cover, copied into the store to be
+transcribed, and played from the folder once retention deletes the copy. It is tested on real
+files made with ffmpeg, including paths and links out of the roots, files still copying, and a
+feed whose enclosure is a `file://` URL (never read). Its check (a folder of lectures added
+from the phone) waits for it to be deployed with `[folders] roots` set.
 
 ## 1. Overview
 
@@ -625,7 +632,9 @@ data/
 - **`episodes`**: id, feed_id, guid, title, description (sanitized HTML), published_at,
   enclosure_url, enclosure_type, duration_s, audio_sha256, audio_path, chapters (JSON),
   feed_transcript_url, image, state (the furthest finished stage), error. Folder shows:
-  sort_key (for name order).
+  sort_key (for name order), file_stat (the file's `<size>:<mtime_ns>` when last scanned, so
+  an unchanged file isn't probed again) and copied_stat (when copied into the store, so the
+  audio route knows the folder's file is still the one transcribed).
 - **`tasks`**: id, episode_id, stage (`download`, `prepare`, `transcribe`, `index`,
   `extract:<kind>`), status (`pending`, `running`, `done`, `error`), priority, attempts,
   last_error, input_ref, session_id?, created_at, updated_at. `input_ref` names the exact
@@ -809,7 +818,7 @@ GPU's measured unit rate).
 | GET/PATCH/DELETE | `/api/feeds/{id}` | Detail and episodes; edit the policy, diarization, notifications (`notify`), retention (`audio_keep_days`, `null` for forever), episode order (`episode_order`) and default speaker names (`speaker_map`, the whole map); unsubscribe (keeps or purges data) |
 | POST | `/api/feeds/{id}/refresh` | Poll now |
 | GET | `/api/episodes` | Filtered list: feed, state, unplayed, has-transcript |
-| GET | `/api/episodes/{id}` | Metadata, playback, stage states, speakers, summary, ads, chapters (the feed's, else the summary's) |
+| GET | `/api/episodes/{id}` | Metadata, playback, stage states, speakers, summary, ads, chapters (the feed's, else the summary's); for a folder show's episode, `file_gone` (no copy, and its file gone or changed) |
 | POST | `/api/episodes/{id}/process` | Queue (with `now: true` = Process now) |
 | POST | `/api/episodes/{id}/download` | Re-download audio that retention deleted (§7.3), at once |
 | POST | `/api/episodes/{id}/retranscribe` | New transcript version |
@@ -1028,7 +1037,7 @@ own.
   carried over, carrying speaker names over, and a backfill planner with GPU-time and
   compute-unit estimates.
 - **M6.5 Folder shows** (§4.1). `[folders] roots` in the config, the migration (`feeds.source`,
-  `feeds.episode_order`, `episodes.sort_key`), `feeds/folder.py` (path checks, scan,
+  `feeds.episode_order`, `episodes.sort_key`, `file_stat`, `copied_stat`), `feeds/folder.py` (path checks, scan,
   fingerprint, tags and chapters from `ffprobe`, artwork from the folder or the first file),
   the download stage copying a `file://` enclosure, the audio route serving the folder's file
   once the copy is gone, `GET /api/folders` and `{folder}` in preview and subscribe, name order

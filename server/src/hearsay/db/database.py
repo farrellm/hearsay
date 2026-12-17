@@ -69,6 +69,15 @@ LOOKED_UP = frozenset({"book"})
 ABOUT_EPISODE = frozenset({"ad_segment", "summary"})
 
 
+# A show's episodes in its order (`e` and its feed `f`): newest first, or by name, first to
+# last (design.md §4.1). A feed's episodes have no sort key, so by name is by title there.
+EPISODE_ORDER = """
+    CASE WHEN f.episode_order = 'name' THEN e.sort_key IS NULL END,
+    CASE WHEN f.episode_order = 'name' THEN coalesce(e.sort_key, lower(e.title)) END,
+    e.published_at DESC, e.id DESC
+"""
+
+
 def now() -> str:
     return datetime.now(UTC).isoformat(timespec="milliseconds")
 
@@ -140,7 +149,8 @@ class Database:
         """Every show, newest episode first (ui.md §4.2)."""
         rows = self.conn.execute(
             """
-            SELECT f.id, f.url, f.title, f.author, i.sha256 AS artwork, f.policy, f.error,
+            SELECT f.id, f.url, f.title, f.author, i.sha256 AS artwork, f.policy, f.source,
+                f.error,
                 (SELECT count(*) FROM episodes e WHERE e.feed_id = f.id) AS episode_count,
                 (SELECT count(*) FROM episodes e
                     LEFT JOIN playback p ON p.episode_id = e.id
@@ -235,18 +245,29 @@ class Database:
         )
         return id_, False, moved
 
-    def newest_episodes(self, feed_id: int, n: int) -> list[int]:
+    def first_episodes(self, feed_id: int, n: int) -> list[int]:
+        """The first `n` episodes in the show's order: the newest, or the first by name."""
         rows = self.conn.execute(
-            "SELECT id FROM episodes WHERE feed_id = ? ORDER BY published_at DESC, id DESC LIMIT ?",
+            f"SELECT e.id FROM episodes e JOIN feeds f ON f.id = e.feed_id WHERE e.feed_id = ?"  # noqa: S608
+            f" ORDER BY {EPISODE_ORDER} LIMIT ?",
             [feed_id, n],
         )
         return [r[0] for r in rows]
 
+    def folder_files(self, feed_id: int) -> dict[str, tuple[int, str | None]]:
+        """A folder show's episodes by guid (the file's path in the folder): each one's id and
+        its file's `file_stat` when last scanned."""
+        rows = self.conn.execute(
+            "SELECT guid, id, file_stat FROM episodes WHERE feed_id = ?", [feed_id]
+        )
+        return {r["guid"]: (r["id"], r["file_stat"]) for r in rows}
+
     def episode(self, id_: int) -> EpisodeRow | None:
         row = self.conn.execute(
-            "SELECT id, feed_id, title, enclosure_url, enclosure_type, duration_s, audio_sha256,"
-            " audio_path, audio_size, audio_url, audio_type, audio_changes, state, error"
-            " FROM episodes WHERE id = ?",
+            "SELECT e.id, e.feed_id, e.title, e.enclosure_url, e.enclosure_type, e.duration_s,"
+            " e.audio_sha256, e.audio_path, e.audio_size, e.audio_url, e.audio_type,"
+            " e.audio_changes, e.state, e.error, f.source, e.copied_stat"
+            " FROM episodes e JOIN feeds f ON f.id = e.feed_id WHERE e.id = ?",
             [id_],
         ).fetchone()
         return None if row is None else cast("EpisodeRow", dict(row))
@@ -287,7 +308,7 @@ class Database:
 
     def feed_episodes(self, feed_id: int) -> list[EpisodeSummary]:
         rows = self.conn.execute(
-            """
+            f"""
             SELECT e.id, e.title, e.published_at, e.duration_s, e.state, e.error,
                 coalesce(ei.sha256, fi.sha256) AS artwork,
                 t.stage, t.status AS task,
@@ -300,8 +321,8 @@ class Database:
             LEFT JOIN tasks t ON t.id = (
                 SELECT max(id) FROM tasks WHERE episode_id = e.id)
             WHERE e.feed_id = ?
-            ORDER BY e.published_at DESC, e.id DESC
-            """,
+            ORDER BY {EPISODE_ORDER}
+            """,  # noqa: S608 - a constant
             [feed_id],
         )
         episodes = _rows(rows, EpisodeSummary)
@@ -329,7 +350,8 @@ class Database:
                 CASE WHEN t.status = 'pending' THEN t.last_error END AS last_error,
                 CASE WHEN t.status = 'pending' AND t.not_before > ? THEN t.not_before
                 END AS retry_at,
-                e.audio_path IS NOT NULL AS downloaded, e.chapters_url, e.chapters,
+                e.audio_path IS NOT NULL AS downloaded, f.source, e.enclosure_url,
+                e.copied_stat, e.chapters_url, e.chapters,
                 f.default_speed,
                 EXISTS (SELECT 1 FROM queue q WHERE q.episode_id = e.id) AS in_queue
             FROM episodes e

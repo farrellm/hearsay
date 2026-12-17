@@ -399,6 +399,21 @@ MIGRATIONS: tuple[str, ...] = (
     ALTER TABLE feeds ADD COLUMN failing_since TEXT;
     ALTER TABLE feeds ADD COLUMN failure_announced INTEGER NOT NULL DEFAULT 0;
     """,
+    # 12: M6.5 folder shows: a show can be a folder of audio files on this machine, scanned in
+    # place of a feed, and a show's episodes can be listed by name (a series, in order).
+    """
+    ALTER TABLE feeds ADD COLUMN source TEXT NOT NULL DEFAULT 'rss'
+        CHECK (source IN ('rss', 'folder'));
+    ALTER TABLE feeds ADD COLUMN episode_order TEXT NOT NULL DEFAULT 'date'
+        CHECK (episode_order IN ('date', 'name'));
+
+    -- Name order: disc and track tags, then the file's path, digits padded (folder shows).
+    ALTER TABLE episodes ADD COLUMN sort_key TEXT;
+    -- A folder show's file as "<size>:<mtime_ns>": when last scanned (an unchanged file isn't
+    -- probed again), and when copied into the store (the file can stand in for the copy).
+    ALTER TABLE episodes ADD COLUMN file_stat TEXT;
+    ALTER TABLE episodes ADD COLUMN copied_stat TEXT;
+    """,
 )
 
 SCHEMA_VERSION = len(MIGRATIONS)

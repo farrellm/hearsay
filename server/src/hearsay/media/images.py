@@ -1,11 +1,13 @@
 """The artwork cache (design.md §4, §7.1): remote images, fetched once and stored as
-`images/<sha256>-{512,128}.webp`, where the hash is of the downloaded file."""
+`images/<sha256>-{512,128}.webp`, where the hash is of the downloaded file. A folder show's
+artwork (§4.1) is read from the folder instead."""
 
 import asyncio
 import hashlib
 import io
 import logging
 import re
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -38,20 +40,27 @@ class ImageCache:
 
     async def ensure(self, url: str) -> str | None:
         """Cache `url` unless it is cached (or failed recently). Returns the image's hash."""
-        row = self.db.image(url)
+        return await self.ensure_from(url, lambda: self._download(url))
+
+    async def ensure_from(self, key: str, load: Callable[[], Awaitable[bytes]]) -> str | None:
+        """Cache the image `load` reads, under `key` (a URL, or for a folder show a file's
+        `file://` URL), unless that is cached or failed recently. Returns its hash."""
+        row = self.db.image(key)
         if row is not None:
             retry = datetime.fromisoformat(row["fetched_at"]) + RETRY_AFTER
             if row["sha256"] is not None or datetime.now(UTC) < retry:
                 return row["sha256"]
         try:
-            data = await self._download(url)
+            data = await load()
+            if len(data) > MAX_IMAGE_BYTES:
+                raise ValueError("image too large")
             sha = hashlib.sha256(data).hexdigest()
             await asyncio.to_thread(self._write, sha, data)
         except (httpx2.HTTPError, OSError, ValueError, UnidentifiedImageError) as e:
-            log.info("couldn't cache image %s: %s", url, e)
-            self.db.save_image(url, None, now(), str(e) or type(e).__name__)
+            log.info("couldn't cache image %s: %s", key, e)
+            self.db.save_image(key, None, now(), str(e) or type(e).__name__)
             return None
-        self.db.save_image(url, sha, now(), None)
+        self.db.save_image(key, sha, now(), None)
         return sha
 
     async def _download(self, url: str) -> bytes:

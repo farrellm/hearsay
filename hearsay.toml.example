@@ -37,3 +37,8 @@ min_balance = 0            # never start a session below this account balance
 # Contact for the push services (Apple, Google, Mozilla); use a mailto: you read.
 subject = "mailto:hearsay@localhost"
 # key_file = "data/vapid_private.pem"   # VAPID key pair, generated on first use
+
+[folders]                  # folder shows (design.md §4.1)
+# Folders of audio files on this machine that can be added as shows, with their subfolders.
+# roots = ["~/Audio"]
+# scan_settle_s = 60       # skip files changed this recently: they may still be copying

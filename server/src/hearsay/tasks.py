@@ -19,12 +19,21 @@ import logging
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from enum import IntEnum
+from pathlib import Path
 
 import httpx2
 
-from hearsay.db import UP_NEXT_PRIORITY, Database, TaskRow, now
+from hearsay.db import UP_NEXT_PRIORITY, Database, EpisodeRow, TaskRow, now
 from hearsay.extract.provider import ExtractError
-from hearsay.media.download import AudioStore, DownloadError, audio_format, fetch_audio
+from hearsay.feeds.folder import Folders
+from hearsay.media.download import (
+    AudioStore,
+    DownloadError,
+    Fetched,
+    audio_format,
+    copy_local,
+    fetch_audio,
+)
 from hearsay.media.ffmpeg import MediaError, prepare_audio, probe_audio
 
 log = logging.getLogger(__name__)
@@ -206,17 +215,32 @@ class Downloads(StageRunner):
     at_once = 2
     label = "Download failed"
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 - the services it works with, and hooks
         self,
         db: Database,
         http: httpx2.AsyncClient,
         store: AudioStore,
         queued: Callable[[], None] = lambda: None,
         changed: Callable[[int], None] = lambda _: None,
+        *,
+        folders: Folders | None = None,
     ) -> None:
         super().__init__(db, queued, changed)
         self.http = http
         self.store = store
+        self.folders = folders or Folders([])
+
+    async def _fetch(self, episode: EpisodeRow, part: Path) -> tuple[Fetched, str | None]:
+        """Into `part`: the enclosure, or a folder show's file (and its stat as copied)."""
+        if episode["source"] != "folder":
+            return await fetch_audio(self.http, episode["enclosure_url"], part), None
+        feed = self.db.feed(episode["feed_id"])
+        assert feed is not None
+        try:
+            source = self.folders.source(feed["url"], episode["enclosure_url"])
+        except OSError:
+            raise DownloadError("The file is no longer in the folder.", permanent=True) from None
+        return await asyncio.to_thread(copy_local, source, part)
 
     async def _work(self, task: TaskRow) -> None:
         episode_id = task["episode_id"]
@@ -225,7 +249,7 @@ class Downloads(StageRunner):
             self.store.discard_partial(episode_id)
             return
         part = self.store.partial(episode_id)
-        fetched = await fetch_audio(self.http, episode["enclosure_url"], part)
+        fetched, copied_stat = await self._fetch(episode, part)
         try:
             info = await probe_audio(part)
         except MediaError as e:
@@ -242,7 +266,9 @@ class Downloads(StageRunner):
             return
         old_sha, old_path = episode["audio_sha256"], episode["audio_path"]
         changed = old_sha is not None and old_sha != fetched.sha256
-        if changed:
+        if changed and episode["source"] == "folder":
+            log.warning("episode %d: its file in the folder has changed", episode_id)
+        elif changed:
             log.warning(
                 "episode %d: the host served different audio than before (%d changes so far);"
                 " likely dynamic ad insertion",
@@ -259,6 +285,7 @@ class Downloads(StageRunner):
                 audio_url=fetched.url,
                 audio_type=media_type,
                 audio_changes=episode["audio_changes"] + changed,
+                copied_stat=copied_stat,
                 duration_s=info.duration_s,
                 state="downloaded" if episode["state"] == "discovered" else episode["state"],
                 error=None,

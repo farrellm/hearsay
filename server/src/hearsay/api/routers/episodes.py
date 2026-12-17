@@ -37,8 +37,19 @@ async def get_episode(episode_id: int, svc: Svc) -> dict[str, Any]:
     summary = next((i["data"] for i in about if i["kind"] == "summary"), None)
     # The feed's chapters; else, when it gives none, the ones the summary found.
     generated = not chapters and summary is not None and bool(summary["chapters"])
+    # A folder show's episode without its copy plays from the folder, unless the file is gone
+    # or changed since (design.md §4.1).
+    file_gone = (
+        detail["source"] == "folder"
+        and not detail["downloaded"]
+        and svc.feeds.folders.stand_in(
+            feed_url(svc, detail["feed_id"]), detail["enclosure_url"], detail["copied_stat"]
+        )
+        is None
+    )
     return {
         **detail,
+        "file_gone": file_gone,
         "chapters": summary["chapters"] if generated and summary else chapters or [],
         "chapters_generated": generated,
         "summary": summary["text"] if summary else None,
@@ -171,20 +182,35 @@ FALLBACK_TYPE = "audio/mpeg"
 @router.api_route("/audio/{episode_id}", methods=["GET", "HEAD"], response_model=None)
 async def audio(episode_id: int, svc: Svc) -> Response:
     """The stored audio, with Range (iOS requires it). An episode that hasn't been downloaded
-    is streamed from the show's host instead (design.md §7.3)."""
+    is streamed from the show's host instead (design.md §7.3), or a folder show's is served
+    from the folder (§4.1)."""
     episode = svc.db.episode(episode_id)
     if episode is None:
         raise HTTPException(404, "Unknown episode")
+    kind = episode["audio_type"]
+    if not kind or kind == "application/octet-stream":
+        kind = episode["enclosure_type"] or FALLBACK_TYPE
+    # The file behind an episode can change (a re-download), so the URL isn't immutable; the
+    # ETag lets a cached copy be checked.
+    headers = {"Cache-Control": "no-cache"}
     if episode["audio_path"]:
         path = svc.audio.path(episode["audio_path"])
         if path.is_file():
-            kind = episode["audio_type"]
-            if not kind or kind == "application/octet-stream":
-                kind = episode["enclosure_type"] or FALLBACK_TYPE
-            # The file behind an episode can change (a re-download), so the URL isn't
-            # immutable; the ETag lets a cached copy be checked.
-            return FileResponse(path, media_type=kind, headers={"Cache-Control": "no-cache"})
+            return FileResponse(path, media_type=kind, headers=headers)
+    if episode["source"] == "folder":
+        source = svc.feeds.folders.stand_in(
+            feed_url(svc, episode["feed_id"]), episode["enclosure_url"], episode["copied_stat"]
+        )
+        if source is None:
+            raise HTTPException(404, "This file is no longer in the folder.")
+        return FileResponse(source, media_type=kind, headers=headers)
     return RedirectResponse(episode["enclosure_url"], status_code=307)
+
+
+def feed_url(svc: Services, feed_id: int) -> str:
+    feed = svc.db.feed(feed_id)
+    assert feed is not None
+    return feed["url"]
 
 
 @router.put("/playback/{episode_id}", status_code=204)
